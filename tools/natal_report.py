@@ -25,6 +25,7 @@ from src.ephemeris_core import calc_chart
 from src.human_design import compute_hd_chart
 from src.astrology import (longitude_to_sign_degree, whole_sign_house,
                            placidus_house, get_aspects)
+from src.degree_theory import degree_profile
 from src.hd_tables import longitude_to_activation, GATE_CENTER, GATE_CHANNEL_PARTNERS
 from src.gate_names import GATE_NAMES
 from src.hd_structure import islands
@@ -61,17 +62,27 @@ def report(name, birth, hour_ut, lat, lon, place, tz):
           f"Rising {deg(asc_d)} {asc_s}   MC {deg(mc_d)} {mc_s}\n")
 
     print("  PLACEMENTS")
-    print(f"  {'planet':<11}{'position':<22}{'whole':<7}{'placidus'}")
+    print(f"  {'planet':<11}{'position':<22}{'whole':<7}{'placidus':<9}"
+          f"{'degree sign':<14}{'ruler'}")
     el, md = {}, {}
+    degree_rulers, degree_notes = {}, []
     for n in ORDER:
         p = ch.planets.get(n)
         if not p:
             continue
         s, d = longitude_to_sign_degree(p.longitude)
         rx = "Rx" if p.retrograde else ""
+        dp = degree_profile(p.longitude)
         print(f"  {n:<11}{d:>6.2f} {s:<12}{rx:<3}"
               f"{whole_sign_house(p.longitude, ch.ascendant):^7}"
-              f"{placidus_house(p.longitude, ch.houses_placidus):^8}")
+              f"{placidus_house(p.longitude, ch.houses_placidus):^8}"
+              f" {(dp['degree_sign'] or '-'):<14}{dp['degree_ruler'] or '-'}")
+        # 0 degree points have no degree sign and so no ruler. Skip, do not
+        # let them accumulate under a None key in the tally.
+        if dp['degree_ruler']:
+            degree_rulers[dp['degree_ruler']] = degree_rulers.get(dp['degree_ruler'], 0) + 1
+        if dp['notes']:
+            degree_notes.append((n, dp))
         if n in CLASSICAL:
             el[ELEMENT[s]] = el.get(ELEMENT[s], 0) + 1
             md[MODE[s]] = md.get(MODE[s], 0) + 1
@@ -79,6 +90,20 @@ def report(name, birth, hour_ut, lat, lon, place, tz):
           + ", ".join(f"{k} {v}" for k, v in sorted(el.items(), key=lambda x: -x[1])))
     print(f"  modes                 : "
           + ", ".join(f"{k} {v}" for k, v in sorted(md.items(), key=lambda x: -x[1])))
+
+    print("\n  DEGREE THEORY")
+    for point, lon in (("Ascendant", ch.ascendant), ("Midheaven", ch.mc)):
+        dp = degree_profile(lon)
+        print(f"    {point:<11}{dp['sign']} {dp['degree']:<4}"
+              f"{(dp['degree_sign'] or '-'):<14}{dp['degree_ruler'] or '-'}")
+        if dp['notes']:
+            degree_notes.append((point, dp))
+    print("    degree rulers         : "
+          + ", ".join(f"{k} {v}" for k, v in
+                      sorted(degree_rulers.items(), key=lambda x: -x[1])))
+    for point, dp in degree_notes:
+        for note in dp['notes']:
+            print(f"    * {point}: {note}")
 
     print("\n  TIGHTEST ASPECTS")
     major = {"Conjunction", "Opposition", "Trine", "Square", "Sextile"}

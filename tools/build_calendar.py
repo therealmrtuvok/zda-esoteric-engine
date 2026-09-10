@@ -37,6 +37,7 @@ from src.hd_meanings import (describe_channel, GATE_MEANINGS,
                              CHANNEL_MEANINGS, channel_key)
 from src.hd_structure import islands, classify_completion, bridge_gates
 from src.gate_names import GATE_NAMES
+from src.degree_theory import degree_profile
 from src.numerology import life_path
 from src.numerology_meanings import day_numbers
 from src.sky_events import (mundane_events, scan_aspect_windows,
@@ -201,6 +202,10 @@ def build(birth: date, hour_ut: float, lat: float, lon: float,
             "sun_gate_theme": GATE_MEANINGS[gate]["theme"],
             "sun_sign": sign_of(sun_lon),
             "sun_degree": round(degree_in_sign(sun_lon), 2),
+            # Degree theory for the transiting Sun. Gives every day a second
+            # sign underneath the one the Sun is actually in.
+            "sun_degree_sign": degree_profile(sun_lon)["degree_sign"],
+            "sun_degree_ruler": degree_profile(sun_lon)["degree_ruler"],
             "hd_windows": active,
             "aspects_active": asp_active,
             "aspects_exact": asp_exact,
@@ -278,6 +283,13 @@ def build(birth: date, hour_ut: float, lat: float, lon: float,
                                "partners": sorted(GATE_CHANNEL_PARTNERS[g]),
                                **GATE_MEANINGS[g]}
                       for g in range(1, 65)},
+        },
+        # Degree theory for the natal chart. Keyed the same way as the
+        # placements so the front end can join them without a lookup table.
+        "degree_theory": {
+            **{n: degree_profile(pl.longitude) for n, pl in natal.planets.items()},
+            "ascendant": degree_profile(natal.ascendant),
+            "midheaven": degree_profile(natal.mc),
         },
         "interpretation": _interpretation(hd, birth),
         "hanging_gates": hanging,

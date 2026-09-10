@@ -35,6 +35,7 @@ confirm its own mistakes.
 src/
   ephemeris_core.py   positions, speeds, houses, Asc/MC, JD helpers, crossing search
   astrology.py        signs, Whole Sign + Placidus houses, aspects, formatting
+  degree_theory.py    each whole degree read as a sign in its own right
   hd_tables.py        gate wheel, 36 channels, 9 centres, type/authority/definition rules
   human_design.py     Design date (88 deg solar arc), activations, full chart
   crosses.py          all 192 named incarnation crosses
@@ -60,6 +61,24 @@ tools/calendar-template.html  the calendar page, data inlined at build time
 ```
 
 ## Energy calendar
+
+### Degree theory
+
+`degree_theory.py` reads the whole degree number within a sign as a second
+sign, cycling Aries to Pisces two and a half times across the 30 degrees.
+A planet at Libra 22 is Libra expressed through a Capricorn degree.
+
+Two conventions are deliberate and both have a test guarding them:
+
+* **Truncate, never round.** Libra 22 deg 59 arcmin is the 22 degree, not the
+  23. Rounding produces a Sagittarius degree instead of a Capricorn one, which
+  is wrong and looks plausible, the worst combination.
+* **0 degrees has no degree sign.** It has not accumulated a degree number, so
+  it returns `None` rather than folding into 12 or 30. Anything tallying degree
+  rulers has to skip the `None`, which the natal report already caught once.
+
+Degree rulers use the traditional set, not the modern one, so they stay in the
+same system as the profection and time lord work in `derived_charts.py`.
 
 `tools/build_calendar.py` merges the three layers into one dataset and emits a
 self-contained page. See `CALENDAR.md`.

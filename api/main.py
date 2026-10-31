@@ -8,14 +8,16 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse, JSONResponse
-from pydantic import BaseModel, model_validator
-from datetime import date as DateType, datetime
+from pydantic import BaseModel, PrivateAttr, model_validator
+from datetime import date as DateType, datetime, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
 from src.ephemeris_core import calc_chart
 from src.astrology import format_natal_chart
 from src.human_design import compute_hd_chart, hd_chart_to_dict
 from src.numerology import numerology_report
+from src.degree_theory import chart_degree_theory
+from src.time_window import astrology_window, human_design_window
 
 app = FastAPI(title="ZDA Esoteric Engine", version="0.1.0")
 
@@ -127,8 +129,25 @@ class NatalRequest(BaseModel):
     birth_time: str | None = None      # "HH:MM" (24h)
     timezone: str | None = None        # IANA, e.g. "America/Toronto"
 
+    # False when the birth time is not known. The chart is then drawn at
+    # local noon for display only, and every endpoint that can adds a
+    # `time_window` saying which results hold all day and which depend on
+    # the unknown time. Omitting the time entirely means the same thing.
+    time_known: bool | None = None
+
+    # Set while normalising, read by the endpoints. Private so a request
+    # body cannot supply them.
+    _time_known: bool = PrivateAttr(default=True)
+    _clock_note: dict | None = PrivateAttr(default=None)
+    _offset_explicit: bool = PrivateAttr(default=False)
+
     @model_validator(mode="after")
     def _normalise(self):
+        # Recorded before anything below assigns the offset. An explicit
+        # offset wins over the zone: it is how a record the tz database
+        # gets wrong is corrected.
+        self._offset_explicit = self.timezone_offset_hours is not None
+
         # Date/time strings → parts
         if self.birth_date:
             try:
@@ -150,9 +169,13 @@ class NatalRequest(BaseModel):
                 f"missing {', '.join(missing)} — supply either birth_date "
                 f"('YYYY-MM-DD') or explicit year/month/day"
             )
-        if self.hour is None:
-            self.hour = 12          # unknown birth time → noon
-        if self.minute is None:
+        if self.time_known is False or self.hour is None:
+            # Unknown birth time. Noon is a display convention, never a
+            # claim: `_time_known` travels with the request so every
+            # response can say so.
+            self._time_known = False
+            self.hour, self.minute = 12, 0
+        elif self.minute is None:
             self.minute = 0
 
         # IANA zone → the UTC offset actually in force on that date
@@ -168,7 +191,28 @@ class NatalRequest(BaseModel):
                 raise ValueError(f"unknown IANA timezone {self.timezone!r}")
             local = datetime(self.year, self.month, self.day,
                              self.hour, self.minute, tzinfo=tz)
-            self.timezone_offset_hours = local.utcoffset().total_seconds() / 3600
+            early = local.replace(fold=0).utcoffset()
+            late = local.replace(fold=1).utcoffset()
+
+            if self._time_known and early != late:
+                # The clocks changed at this wall time. zoneinfo would
+                # quietly pick one reading, and the two differ by an hour
+                # of Ascendant. Tell the caller which is which.
+                roundtrip = (local.replace(fold=0).astimezone(dt_timezone.utc)
+                             .astimezone(tz).replace(tzinfo=None))
+                if roundtrip != local.replace(tzinfo=None):
+                    raise ValueError(
+                        f"{self.birth_date or ''} {self.hour:02d}:{self.minute:02d} did not exist "
+                        f"in {self.timezone}: the clocks moved forward past it. Check the "
+                        "record, or send timezone_offset_hours explicitly")
+                # fold=0 is the first occurrence, before the clocks went back.
+                self._clock_note = {
+                    "ambiguous": True,
+                    "used_offset_hours": early.total_seconds() / 3600,
+                    "other_offset_hours": late.total_seconds() / 3600,
+                    "note": "This clock time happened twice. The first occurrence was used.",
+                }
+            self.timezone_offset_hours = early.total_seconds() / 3600
 
         return self
 
@@ -180,6 +224,108 @@ class NumerologyRequest(BaseModel):
     today_year: int | None = None
     today_month: int | None = None
     today_day: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# Birth moment helpers shared by the natal and derived endpoints
+# ---------------------------------------------------------------------------
+def _birth_tz(req: NatalRequest):
+    """The zone to read local clock times in: IANA if given, else the fixed offset."""
+    if req.timezone and not _offset_overridden(req):
+        return ZoneInfo(req.timezone)
+    return dt_timezone(timedelta(hours=req.timezone_offset_hours))
+
+
+def _offset_overridden(req: NatalRequest) -> bool:
+    return req._offset_explicit
+
+
+def _birth_day_window(req: NatalRequest) -> tuple[float, float]:
+    """UT Julian days for the first and last minute of the local birth day."""
+    from src.ephemeris_core import julian_day as _jd
+    tz = _birth_tz(req)
+    start = datetime(req.year, req.month, req.day, 0, 0, tzinfo=tz)
+    # Next local midnight, so a 23 or 25 hour day around a clock change is
+    # covered exactly.
+    nxt = start.date() + timedelta(days=1)
+    end = datetime(nxt.year, nxt.month, nxt.day, 0, 0, tzinfo=tz) - timedelta(minutes=1)
+
+    def to_jd(dt):
+        u = dt.astimezone(dt_timezone.utc)
+        return _jd(u.year, u.month, u.day, u.hour + u.minute / 60 + u.second / 3600)
+
+    return to_jd(start), to_jd(end)
+
+
+def _jd_to_local(jd: float, tz) -> str:
+    from src.ephemeris_core import jd_to_datetime_tuple as _rev
+    y, m, d, h = _rev(jd)
+    base = datetime(y, m, d, tzinfo=dt_timezone.utc) + timedelta(hours=h)
+    # Round to the minute for display; precision is half a minute anyway.
+    base = (base + timedelta(seconds=30)).replace(second=0, microsecond=0)
+    return base.astimezone(tz).strftime("%Y-%m-%dT%H:%M")
+
+
+def _localise(node, tz):
+    """Replace every start_jd/end_jd pair in a window with local clock times."""
+    if isinstance(node, dict):
+        out = {}
+        for k, v in node.items():
+            if k == "start_jd":
+                out["from_local"] = _jd_to_local(v, tz)
+            elif k == "end_jd":
+                out["to_local"] = _jd_to_local(v, tz)
+            else:
+                out[k] = _localise(v, tz)
+        return out
+    if isinstance(node, (list, tuple)):
+        return [_localise(v, tz) for v in node]
+    return node
+
+
+def _birth_block(req: NatalRequest) -> dict:
+    """What every chart response says about the moment it was drawn for."""
+    block = {
+        "time_known": req._time_known,
+        "utc_offset_hours": req.timezone_offset_hours,
+        "offset_source": "explicit" if (_offset_overridden(req) or not req.timezone) else "timezone",
+        "timezone": req.timezone,
+    }
+    if not req._time_known:
+        block["note"] = ("Birth time unknown. Drawn at local noon for display only. "
+                         "See time_window for what depends on the time.")
+    if req._clock_note:
+        block["clock_change"] = req._clock_note
+    return block
+
+
+def _time_window(req: NatalRequest, builder) -> dict | None:
+    if req._time_known:
+        return None
+    jd_start, jd_end = _birth_day_window(req)
+    tz = _birth_tz(req)
+    return {
+        "from_local": _jd_to_local(jd_start, tz),
+        "to_local": _jd_to_local(jd_end, tz),
+        "precision_minutes": 1,
+        "fields": _localise(builder(jd_start, jd_end), tz),
+    }
+
+
+def _hd_names(hd: dict) -> dict:
+    """
+    Display names for every gate and channel this chart touches, so a
+    front end does not keep its own copy of the tables. Gate names are the
+    classical I Ching hexagram names; channel names are ZDA's own.
+    """
+    from src.gate_names import gate_name
+    from src.hd_meanings import CHANNEL_MEANINGS, channel_key
+    gates = {a["gate"] for side in ("personality", "design") for a in hd[side].values()}
+    return {
+        "gates": {str(g): gate_name(g) for g in sorted(gates)},
+        "channels": {f"{a}-{b}": CHANNEL_MEANINGS[channel_key(a, b)]["name"]
+                     for a, b in hd["defined_channels"]},
+    }
 
 
 @app.get("/")
@@ -226,7 +372,14 @@ def natal_astrology(req: NatalRequest):
     try:
         chart = calc_chart(req.year, req.month, req.day, hour_ut,
                            req.latitude, req.longitude)
-        return format_natal_chart(chart)
+        out = format_natal_chart(chart)
+        out["degree_theory"] = chart_degree_theory(chart)
+        out["birth"] = _birth_block(req)
+        window = _time_window(req, lambda s, e: astrology_window(
+            s, e, req.latitude, req.longitude))
+        if window:
+            out["time_window"] = window
+        return out
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -237,7 +390,14 @@ def natal_hd(req: NatalRequest):
     try:
         hd = compute_hd_chart(req.year, req.month, req.day, hour_ut,
                               req.latitude, req.longitude)
-        return hd_chart_to_dict(hd)
+        out = hd_chart_to_dict(hd)
+        out["names"] = _hd_names(out)
+        out["birth"] = _birth_block(req)
+        window = _time_window(req, lambda s, e: human_design_window(
+            s, e, req.latitude, req.longitude))
+        if window:
+            out["time_window"] = window
+        return out
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -259,7 +419,11 @@ from src.astrology import longitude_to_sign_degree, planet_sign_str
 from src.derived_charts import (
     progressed_positions, solar_return, lunar_return, annual_profection,
     synastry_aspects, composite_positions, transit_aspects_to_natal,
+    completed_age, TROPICAL_YEAR, TRADITIONAL_RULERS,
 )
+from src.astrology import SIGNS, whole_sign_house
+from src.ephemeris_core import find_next_crossing
+from src.time_window import progressed_window, profection_window, transit_window
 from src.hd_connection import connection_chart, hd_transit_overlay
 
 
@@ -330,15 +494,59 @@ def _label_positions(positions: dict) -> dict:
     return out
 
 
+def _jd_to_utc_str(jd: float) -> str:
+    return _jd_to_local(jd, dt_timezone.utc)
+
+
+def _jd_to_date_str(jd: float) -> str:
+    y, m, d, _h = jd_to_datetime_tuple(jd)
+    return f"{y:04d}-{m:02d}-{d:02d}"
+
+
 @app.post("/progressions")
 def progressions(req: TargetDateRequest):
     birth_jd = julian_day(req.year, req.month, req.day, _hour_ut(req))
     target_jd = julian_day(req.target_year, req.target_month, req.target_day, 12)
     prog = progressed_positions(birth_jd, target_jd)
-    return {
-        "elapsed_years": round(prog["elapsed_years"], 3),
-        "positions": _label_positions(prog["positions"]),
+    natal = calc_chart(req.year, req.month, req.day, _hour_ut(req),
+                       req.latitude, req.longitude)
+
+    positions = _label_positions(prog["positions"])
+    for p in positions.values():
+        p["natal_house_whole_sign"] = whole_sign_house(p["longitude"], natal.ascendant)
+
+    # When the progressed Moon next changes sign, as a calendar date. The
+    # crossing is found in progressed time, then mapped back day-for-a-year.
+    moon_lon = prog["positions"]["moon"]["longitude"]
+    boundary = (int(moon_lon // 30) + 1) * 30 % 360
+    cross_jd = find_next_crossing("moon", boundary, prog["progressed_jd"],
+                                  max_days=3, step_days=0.05)
+    moon_next = {
+        "sign": SIGNS[int(boundary // 30)],
+        "date": _jd_to_date_str(birth_jd + (cross_jd - birth_jd) * TROPICAL_YEAR),
     }
+
+    # The sky the progressed positions are read from: one day after birth
+    # for each year of life. The target date is the date in the person's
+    # life the chart describes; this is the date of the chart itself, and
+    # front ends should show both rather than let one pass for the other.
+    tz = _birth_tz(req)
+    out = {
+        "elapsed_years": round(prog["elapsed_years"], 3),
+        "progressed_datetime_ut": _jd_to_utc_str(prog["progressed_jd"]),
+        "progressed_datetime_local": _jd_to_local(prog["progressed_jd"], tz),
+        "positions": positions,
+        "aspects_to_natal": synastry_aspects(
+            {"p_" + k: v for k, v in prog["positions"].items()},
+            _positions_dict(natal)),
+        "progressed_moon_next_sign": moon_next,
+        "birth": _birth_block(req),
+    }
+    window = _time_window(req, lambda s, e: progressed_window(
+        s, e, target_jd, req.latitude, req.longitude))
+    if window:
+        out["time_window"] = window
+    return out
 
 
 @app.post("/solar-return")
@@ -369,15 +577,60 @@ def lunar_return_endpoint(req: TargetDateRequest):
     }
 
 
+def _birthday_in(birth: DateType, year: int) -> DateType:
+    # A 29 February birthday falls on 28 February in common years.
+    try:
+        return birth.replace(year=year)
+    except ValueError:
+        return DateType(year, 2, 28)
+
+
 @app.post("/profection")
 def profection(req: TargetDateRequest):
     natal = calc_chart(req.year, req.month, req.day, _hour_ut(req),
                        req.latitude, req.longitude)
-    return annual_profection(
-        natal.ascendant,
-        DateType(req.year, req.month, req.day),
-        DateType(req.target_year, req.target_month, req.target_day),
-    )
+    birth = DateType(req.year, req.month, req.day)
+    target = DateType(req.target_year, req.target_month, req.target_day)
+    if target < birth:
+        raise HTTPException(status_code=400, detail="target_date is before the birth date")
+
+    out = annual_profection(natal.ascendant, birth, target)
+    age = out["age"]
+    out["year_start"] = _birthday_in(birth, birth.year + age).isoformat()
+    out["year_end"] = _birthday_in(birth, birth.year + age + 1).isoformat()
+
+    # Where the Lord of the Year sits natally, and what lives in the
+    # profected sign. Planet keys are lower case in the chart.
+    lord_key = out["lord_of_year"].lower()
+    lord = natal.planets[lord_key]
+    sign, deg = longitude_to_sign_degree(lord.longitude)
+    out["lord_natal"] = {
+        "planet": lord_key, "sign": sign, "degree_in_sign": round(deg, 3),
+        "display": planet_sign_str(lord.longitude, lord.retrograde),
+        "house_whole_sign": whole_sign_house(lord.longitude, natal.ascendant),
+        "retrograde": lord.retrograde,
+    }
+    out["natal_planets_in_profected_sign"] = sorted(
+        n for n, p in natal.planets.items()
+        if longitude_to_sign_degree(p.longitude)[0] == out["profected_sign"])
+
+    asc_idx = int(natal.ascendant % 360 // 30)
+    out["timeline"] = []
+    for a in range(max(0, age - 6), age + 7):
+        h = (a % 12) + 1
+        sgn = SIGNS[(asc_idx + h - 1) % 12]
+        out["timeline"].append({
+            "age": a, "house": h, "sign": sgn, "lord": TRADITIONAL_RULERS[sgn],
+            "start": _birthday_in(birth, birth.year + a).isoformat(),
+            "current": a == age,
+        })
+
+    out["birth"] = _birth_block(req)
+    window = _time_window(req, lambda s, e: profection_window(
+        s, e, req.latitude, req.longitude, out["profected_house"]))
+    if window:
+        out["time_window"] = window
+    return out
 
 
 @app.post("/synastry")
@@ -411,13 +664,22 @@ def transits(req: TargetDateRequest):
     hd = compute_hd_chart(req.year, req.month, req.day, _hour_ut(req),
                           req.latitude, req.longitude)
     overlay = hd_transit_overlay(hd, jd)
-    return {
+    transiting = _label_positions(astro["transiting"])
+    for p in transiting.values():
+        p["natal_house_whole_sign"] = whole_sign_house(p["longitude"], natal.ascendant)
+    out = {
         "astrology": {
-            "transiting": _label_positions(astro["transiting"]),
+            "transiting": transiting,
             "aspects_to_natal": astro["aspects"],
         },
         "human_design": overlay,
+        "birth": _birth_block(req),
     }
+    window = _time_window(req, lambda s, e: transit_window(
+        s, e, req.latitude, req.longitude, astro["transiting"]))
+    if window:
+        out["time_window"] = window
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -484,6 +746,50 @@ def projection(req: ProjectionRequest):
 # Kept behind its own endpoint so the calculation endpoints stay pure data.
 # ---------------------------------------------------------------------------
 from src.interpretations import interpret_chart
+
+
+@app.get("/meanings")
+def meanings():
+    """
+    Every piece of reference copy the engine holds, keyed the way chart
+    responses name things, so a front end can describe any type, authority,
+    profile line, centre, definition, cross, variable, gate or channel
+    without keeping its own copy of the text.
+
+    Static, so callers should cache it. Behind the API key like everything
+    else except /health.
+    """
+    from src import interpretations as i
+    from src.gate_names import GATE_NAMES
+    from src.hd_meanings import GATE_MEANINGS, CHANNEL_MEANINGS
+
+    return {
+        "human_design": {
+            "types": i.TYPES,
+            "authorities": i.AUTHORITIES,
+            "definitions": i.DEFINITIONS,
+            "lines": {str(n): {"name": name, "text": text} for n, (name, text) in i.LINES.items()},
+            "centers": {
+                name: {"label": i.CENTER_LABELS.get(name, name), "theme": theme,
+                       "defined": defined, "open": open_}
+                for name, (theme, defined, open_) in i.CENTERS.items()
+            },
+            "cross": {"frame": i.CROSS_FRAME, "angles": i.ANGLES, "quarters": i.QUARTERS},
+            "variable": {"frame": i.VARIABLE_FRAME, "letters": i.VARIABLE_LETTERS},
+            "gates": {
+                str(g): {"name": GATE_NAMES.get(g), **GATE_MEANINGS.get(g, {})}
+                for g in range(1, 65)
+            },
+            "channels": {
+                f"{a}-{b}": {k: v for k, v in m.items()}
+                for (a, b), m in CHANNEL_MEANINGS.items()
+            },
+        },
+        "numerology": {
+            "life_paths": {str(n): {"name": name, "text": text} for n, (name, text) in i.LIFE_PATHS.items()},
+            "personal_years": {str(n): text for n, text in i.PERSONAL_YEARS.items()},
+        },
+    }
 
 
 @app.post("/interpret")

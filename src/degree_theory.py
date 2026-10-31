@@ -77,6 +77,19 @@ def degree_pass(lon: float) -> int | None:
     return (n - 1) // 12 + 1
 
 
+# Classical element pairings. Fire and Air feed each other, as do Earth and
+# Water. Any other pairing of different elements pulls in different
+# directions. Used only to describe how a degree sign sits with its sign.
+COMPLEMENTARY_ELEMENTS = {frozenset({"Fire", "Air"}), frozenset({"Earth", "Water"})}
+
+
+def element_relationship(a: str, b: str) -> str:
+    """'same', 'complementary' or 'contrasting'."""
+    if a == b:
+        return "same"
+    return "complementary" if frozenset({a, b}) in COMPLEMENTARY_ELEMENTS else "contrasting"
+
+
 def degree_profile(lon: float) -> dict:
     """Full degree theory reading for one ecliptic longitude."""
     sign, deg = longitude_to_sign_degree(lon)
@@ -93,6 +106,17 @@ def degree_profile(lon: float) -> dict:
         "degree_modality": MODALITIES[dsign] if dsign else None,
         "pass": degree_pass(lon),
         "pass_label": PASS_LABELS.get(degree_pass(lon)),
+        # Where the degree falls within its pass: 1 is the Aries degree of
+        # that pass, 12 the Pisces degree. The pass runs from
+        # pass_range[0] to pass_range[1] whole degrees; the third pass is
+        # short, 25 to 29, because a sign has no 30th whole degree.
+        "position_in_pass": (n - 1) % 12 + 1 if dsign else None,
+        "pass_range": ([(degree_pass(lon) - 1) * 12 + 1, min(degree_pass(lon) * 12, 29)]
+                       if dsign else None),
+        "sign_element": ELEMENTS[sign],
+        "sign_modality": MODALITIES[sign],
+        "element_relationship": element_relationship(ELEMENTS[sign], ELEMENTS[dsign]) if dsign else None,
+        "modality_relationship": ("same" if MODALITIES[sign] == MODALITIES[dsign] else "different") if dsign else None,
         "sign_ruler": TRADITIONAL_RULERS[sign],
         "is_zero": n == 0,
         "is_anaretic": n == 29,
@@ -119,6 +143,17 @@ def degree_profile(lon: float) -> dict:
         profile["notes"].append(
             f"Sign and degree sign share the {ELEMENTS[sign]} element, so the "
             "degree reinforces rather than complicates."
+        )
+    if dsign and profile["element_relationship"] == "complementary":
+        profile["notes"].append(
+            f"{ELEMENTS[sign]} and {ELEMENTS[dsign]} are complementary elements, so the "
+            "degree supports what the sign is after, from a different angle."
+        )
+    if dsign and profile["element_relationship"] == "contrasting":
+        profile["notes"].append(
+            f"{ELEMENTS[sign]} expressed through {ELEMENTS[dsign]} is a contrasting pairing. "
+            "The degree asks the placement to operate in a way its sign does not do "
+            "by nature. That is friction to work with, not a flaw."
         )
     if dsign and MODALITIES[dsign] == MODALITIES[sign] and not profile["same_sign"]:
         profile["notes"].append(

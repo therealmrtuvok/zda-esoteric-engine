@@ -36,6 +36,9 @@ RUN python tests/test_acceptance_astrology.py \
  && python tests/test_fixtures.py \
  && python tests/test_interpretations.py \
  && python tests/test_calendar.py \
+ && python tests/test_degree_theory.py \
+ && python tests/test_time_window.py \
+ && python tests/test_meanings.py \
  && FUZZ_N=200 python tests/test_fuzz.py
 
 # Prove the app imports and the reference chart is still correct inside the

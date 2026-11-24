@@ -5,6 +5,11 @@ worked out by hand before being written down.
 """
 
 import datetime as dt
+import os
+import sys
+
+# Every other test file does this so it runs without PYTHONPATH set.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.divine_triangle import (
     LETTER_VALUE, reduce_master, letters, split_vowels, soul_number,
@@ -116,3 +121,24 @@ def test_current_pinnacle_moves_on_the_birthday():
     b = dt.date(1990, 1, 1)          # first pinnacle ends at 33
     assert current_pinnacle(b, dt.date(2022, 12, 31)) == 0   # still 32
     assert current_pinnacle(b, dt.date(2023, 1, 1)) == 1     # turns 33
+
+
+if __name__ == "__main__":
+    # Without this block, running this file as a script defined 15 tests and
+    # executed none of them, exiting 0. The suite is run by shelling out to
+    # each test file because pytest is not installed, so these 15 were dead
+    # for their whole life. One of them asserts that no challenge exceeds 8,
+    # which would have caught the master-number leak in pinnacles._parts()
+    # the day it was introduced.
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    passed = failed = 0
+    for t in tests:
+        try:
+            t()
+            print(f"  PASS  {t.__name__}")
+            passed += 1
+        except AssertionError as e:
+            print(f"  FAIL  {t.__name__}: {e}")
+            failed += 1
+    print(f"\n{passed}/{passed+failed} passed")
+    sys.exit(0 if failed == 0 else 1)

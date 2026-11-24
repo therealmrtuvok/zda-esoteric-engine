@@ -43,9 +43,13 @@ def test_personal_year_after_birthday():
 
 
 def test_report_shape():
+    # Personal month and day are built from the UNREDUCED personal-year total,
+    # so master numbers survive. 19 July 2026: components 8 + 4 + (2025→9) = 21.
+    # Month 21 + 7 = 28 → 1. Day 21 + 7 + 19 = 47 → 11, a master day.
+    # Reducing the personal year to 3 first would have given a 2 day instead.
     rep = numerology_report(BIRTH, date(2026, 7, 19))
     assert rep == {"life_path": 2, "personal_year": 3,
-                   "personal_month": 1, "personal_day": 2}
+                   "personal_month": 1, "personal_day": 11}
 
 
 if __name__ == "__main__":

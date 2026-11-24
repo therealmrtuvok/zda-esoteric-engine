@@ -41,14 +41,31 @@ def personal_year(birth_date: date, on_date: date) -> int:
     return reduce(m + d + y)
 
 
+def _personal_year_sum(birth_date: date, on_date: date) -> int:
+    """
+    The personal-year total BEFORE reduction, with its components left whole.
+
+    Personal month and personal day are built from this rather than from the
+    reduced personal year, because reducing early destroys master numbers
+    further down the chain. Birthday Oct 16 in 2026: the components are
+    10 + 16 + 10 = 36, which reduces to a 9 personal year. Carried forward
+    whole, 36 + 11 (November) = 47 -> 11, a master month. Reduced first,
+    9 + 11 = 20 -> 2, and the 11 is gone.
+    """
+    ref = _reference_year(birth_date, on_date)
+    year_digits = sum(int(c) for c in str(ref))
+    return birth_date.month + birth_date.day + year_digits
+
+
 def personal_month(birth_date: date, on_date: date) -> int:
-    py = personal_year(birth_date, on_date)
-    return reduce(py + on_date.month)
+    """Personal month = unreduced personal-year total + calendar month."""
+    return reduce(_personal_year_sum(birth_date, on_date) + on_date.month)
 
 
 def personal_day(birth_date: date, on_date: date) -> int:
-    pm = personal_month(birth_date, on_date)
-    return reduce(pm + on_date.day)
+    """Personal day = unreduced personal-year total + calendar month + day."""
+    return reduce(_personal_year_sum(birth_date, on_date)
+                  + on_date.month + on_date.day)
 
 
 def numerology_report(birth_date: date, today: date = None) -> dict:

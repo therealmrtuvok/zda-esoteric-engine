@@ -99,10 +99,11 @@ NUMBER_CORE: dict[int, dict[str, str]] = {
     },
     3: {
         "title": "The Communicator",
-        "essence": "Expression. The inner thing made outer, through voice, "
-                   "image or form.",
+        "essence": "Expression and imagination. The inner thing made outer, "
+                   "through voice, image or form.",
         "gift": "You get it out. What other people carry around unsaid, you "
-                "can put into words or work that lands.",
+                "can put into words or work that lands, and you can see the "
+                "version of a thing that does not exist yet.",
         "shadow": "You scatter across five things, or you charm around the "
                   "subject instead of saying it. Everything expressed except "
                   "the thing.",
@@ -110,7 +111,8 @@ NUMBER_CORE: dict[int, dict[str, str]] = {
     4: {
         "title": "The Builder",
         "essence": "Form. Matter, structure, and the slow work that makes a "
-                   "thing hold.",
+                   "thing hold. Growth that comes through order rather than "
+                   "in spite of it.",
         "gift": "You build what lasts. You will do the unglamorous middle that "
                 "most people skip, which is why your work stands up.",
         "shadow": "Rigidity, or hiding inside the detail because the detail is "
@@ -128,27 +130,30 @@ NUMBER_CORE: dict[int, dict[str, str]] = {
     },
     6: {
         "title": "The Nurturer",
-        "essence": "Care. Responsibility for what is yours, and the standard "
-                   "you hold it to.",
+        "essence": "Care, and the standard it is held to. Responsibility for "
+                   "what is yours, a sense of what is fair inside it, and the "
+                   "instinct to protect it.",
         "gift": "You carry people. You make a place that other people can "
-                "live in, and you hold a standard worth holding.",
+                "live in, you know what is fair, and you will defend it.",
         "shadow": "Standards nobody can meet, including you. You refuse the "
-                  "imperfect version rather than accept it, and the care turns "
-                  "into control.",
+                  "imperfect version rather than accept it, the care turns "
+                  "into control, and the sense of fairness goes rigid.",
     },
     7: {
         "title": "The Mystic",
-        "essence": "Interiority. The turn inward, toward what cannot be "
-                   "gathered by moving.",
-        "gift": "Depth and discernment. You can sit with something until it "
-                "opens, which is a capacity most people do not have.",
+        "essence": "Interiority. Analysis, awareness, and the turn inward "
+                   "toward what cannot be gathered by moving.",
+        "gift": "Depth and discrimination. You can take a thing apart and you "
+                "can sit with it until it opens, which is two capacities most "
+                "people have neither of.",
         "shadow": "You withdraw to think and then stay withdrawn. The thinking "
                   "becomes the hiding place, and nothing comes back out.",
     },
     8: {
         "title": "The Steward",
-        "essence": "Power in matter. Force, consequence, resources, and the "
-                   "material result of what you set in motion.",
+        "essence": "Power in matter, earned through experience. Force, "
+                   "consequence, resources, and the material result of what "
+                   "you set in motion.",
         "gift": "You handle authority and money without flinching, and you "
                 "can make a thing land in the real world.",
         "shadow": "You hoard it or you refuse to touch it. Both come from the "
@@ -156,12 +161,18 @@ NUMBER_CORE: dict[int, dict[str, str]] = {
     },
     9: {
         "title": "The Old Soul",
-        "essence": "Completion. The circuit closing, and what has to be "
-                   "released for it to close.",
-        "gift": "You see the whole arc, you release cleanly, and you give "
-                "something back out rather than keeping it.",
+        "essence": "Completion, and the giving away that completes it. The "
+                   "circuit closing, and the harvest handed out rather than "
+                   "kept. Both poles are the 9, and a reading that uses only "
+                   "the ending half has the number half wrong.",
+        "gift": "You see the whole arc and you release cleanly. What you "
+                "learned goes back out to other people instead of staying "
+                "with you, which is where the generosity and the forgiveness "
+                "come from.",
         "shadow": "You hold on past the end, or you let go of everything at "
-                  "once to avoid the grief of letting go of one thing.",
+                  "once to avoid grieving one thing. The giving outward can "
+                  "also become the hiding place: easier to pour into everyone "
+                  "else than to finish your own ending.",
     },
     11: {
         "title": "The Illuminator",

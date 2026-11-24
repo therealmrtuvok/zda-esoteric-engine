@@ -41,6 +41,17 @@ def personal_year(birth_date: date, on_date: date) -> int:
     return reduce(m + d + y)
 
 
+def birthday_number(birth_date: date) -> int:
+    """
+    The day of the month, reduced. Masters are kept, so the 11th, 22nd and
+    29th give 11, 22 and 11 rather than 2, 4 and 2.
+
+    A minor number, but a standard one, and the portal's numerology page was
+    built expecting it.
+    """
+    return reduce(birth_date.day)
+
+
 def _personal_year_sum(birth_date: date, on_date: date) -> int:
     """
     The personal-year total BEFORE reduction, with its components left whole.

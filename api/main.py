@@ -15,7 +15,10 @@ from zoneinfo import ZoneInfo
 from src.ephemeris_core import calc_chart
 from src.astrology import format_natal_chart
 from src.human_design import compute_hd_chart, hd_chart_to_dict
-from src.numerology import numerology_report
+from src.numerology import numerology_report, birthday_number
+from src.divine_triangle import divine_triangle, compare_names
+from src.pinnacles import pinnacles_report
+from src.inclusion import inclusion_table, compare_inclusion
 from src.degree_theory import chart_degree_theory
 from src.time_window import astrology_window, human_design_window
 
@@ -224,6 +227,11 @@ class NumerologyRequest(BaseModel):
     today_year: int | None = None
     today_month: int | None = None
     today_day: int | None = None
+    # Name layers are optional. Without them the response is date-based only:
+    # life path, personal cycles and pinnacles. Names are used to compute and
+    # are never logged or stored.
+    birth_name: str | None = None
+    current_name: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -404,11 +412,46 @@ def natal_hd(req: NatalRequest):
 
 @app.post("/numerology")
 def numerology(req: NumerologyRequest):
+    """
+    Date-based numerology always, name-based layers when a name is supplied.
+
+    Pinnacles need only the birth date, so they are always present. The Divine
+    Triangle and the inclusion table need a name. Supplying both a birth name
+    and a current name adds the comparison, which is the only way to see a
+    number that was carried at birth and lost in a name change.
+    """
     birth = DateType(req.birth_year, req.birth_month, req.birth_day)
     today = None
     if req.today_year and req.today_month and req.today_day:
         today = DateType(req.today_year, req.today_month, req.today_day)
-    return numerology_report(birth, today)
+
+    # The date-based numbers stay at the top level. The daily worker and the
+    # portal both read them there, and nesting them silently broke both.
+    out = dict(numerology_report(birth, today))
+    out["birthday"] = birthday_number(birth)
+    out["pinnacles"] = pinnacles_report(birth, today or DateType.today())
+
+    operative = req.current_name or req.birth_name
+    if operative:
+        dt = divine_triangle(operative, birth)
+        out["divine_triangle"] = dt
+        out["inclusion"] = inclusion_table(operative)
+        out["operative_name"] = (
+            "current_name" if req.current_name else "birth_name")
+        # Aliases under the names the rest of the stack already uses. The
+        # engine's internal vocabulary follows the Divine Triangle; the
+        # portal's page was written against the commoner names.
+        out["soul_urge"] = dt["soul"]
+        out["expression"] = dt["path_of_destiny"]
+        out["personality"] = dt["outer_personality"]
+        out["maturity"] = dt["maturity"]
+        out["karmic_lessons"] = dt["karmic_lessons"]
+    if req.birth_name and req.current_name:
+        out["name_change"] = {
+            "triangle": compare_names(req.birth_name, req.current_name, birth),
+            "inclusion": compare_inclusion(req.birth_name, req.current_name),
+        }
+    return out
 
 
 # ---------------------------------------------------------------------------

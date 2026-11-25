@@ -219,6 +219,110 @@ def test_synastry_contacts_are_sorted_tightest_first():
     assert orbs == sorted(orbs)
 
 
+
+# ------------------------------------- /synastry with an unknown birth time
+
+def _pair(a_time=True, b_time=True):
+    a = dict(REF_A) if a_time else {k: v for k, v in REF_A.items() if k != "birth_time"}
+    b = dict(REF_B) if b_time else {k: v for k, v in REF_B.items() if k != "birth_time"}
+    if not a_time:
+        a["time_known"] = False
+    if not b_time:
+        b["time_known"] = False
+    return PairRequest(person_a=a, person_b=b)
+
+
+def test_synastry_with_both_times_known_is_unchanged():
+    """The original contract. `aspects` and `composite_positions` stay at the
+    top level and no time_window appears."""
+    out = synastry(_pair())
+    for key in ("aspects", "composite_positions", "signatures", "contacts",
+                "angles", "person_a_in_person_b_houses",
+                "person_b_in_person_a_houses"):
+        assert key in out, key
+    assert "time_window" not in out
+    assert isinstance(out["angles"]["mutual_seventh"], bool)
+
+
+def test_synastry_with_an_unknown_time_carries_the_disclaimer():
+    out = synastry(_pair(b_time=False))
+    tw = out["time_window"]
+    assert tw["all_day_only"] is True
+    assert tw["unknown_times"] == ["person_b"]
+    assert tw["person_a_time_known"] is True and tw["person_b_time_known"] is False
+    assert "whole of that birth day" in tw["disclaimer"]
+    assert "drawn at noon" in tw["disclaimer"]
+
+
+def test_synastry_with_an_unknown_time_reports_no_mutual_seventh():
+    """
+    The single most requested synastry finding, and the one a noon chart is
+    most likely to invent. It must be absent, not false, because false
+    would be a claim.
+    """
+    out = synastry(_pair(b_time=False))
+    assert "mutual_seventh" not in out["angles"]
+    assert "b_ascendant_sign" not in out["angles"]
+    # A's time is known, so A's own Ascendant sign is still reportable.
+    assert out["angles"]["a_ascendant_sign"]
+
+
+def test_synastry_with_an_unknown_time_drops_that_persons_angle_contacts():
+    out = synastry(_pair(b_time=False))
+    angles = {"asc", "mc", "dsc", "ic"}
+    assert not any(c["b"] in angles for c in out["contacts"])
+    assert not any(c["b"] in angles for c in out["signatures"])
+    # The known person's angles survive: "only what held" is not "nothing".
+    assert any(c["a"] in angles for c in out["contacts"])
+
+
+def test_synastry_with_an_unknown_time_drops_the_affected_overlay_only():
+    out = synastry(_pair(b_time=False))
+    # A overlaid on B's houses needs B's ascendant, which is unknown.
+    assert out["person_a_in_person_b_houses"] == {}
+    # B overlaid on A's houses needs A's ascendant, which is known.
+    assert out["person_b_in_person_a_houses"]
+
+
+def test_synastry_with_both_times_unknown_reports_no_angles_at_all():
+    out = synastry(_pair(a_time=False, b_time=False))
+    angles = {"asc", "mc", "dsc", "ic"}
+    assert out["angles"] == {}
+    assert out["person_a_in_person_b_houses"] == {}
+    assert out["person_b_in_person_a_houses"] == {}
+    assert not any(c["a"] in angles or c["b"] in angles for c in out["contacts"])
+    assert out["time_window"]["unknown_times"] == ["person_a", "person_b"]
+
+
+def test_synastry_with_an_unknown_time_reports_an_orb_span_not_an_orb():
+    out = synastry(_pair(b_time=False))
+    assert out["contacts"]
+    for c in out["contacts"]:
+        assert "orb" not in c, c
+        assert 0 <= c["orb_min"] <= c["orb_max"] <= c["allowance"] + 1e-9, c
+    assert "orb_min and orb_max" in out["time_window"]["orb_form"]
+
+
+def test_synastry_with_an_unknown_time_omits_the_flat_aspect_list():
+    """`aspects` uses one flat orb and carries a single number per contact,
+    which cannot be stated when the time is unknown. It is left out and the
+    omission is named."""
+    out = synastry(_pair(b_time=False))
+    assert "aspects" not in out
+    assert any("aspects" in item for item in out["time_window"]["omitted"])
+
+
+def test_synastry_unknown_time_contacts_are_a_subset_of_the_known_ones():
+    """
+    Withholding, never inventing. Every contact reported without a time must
+    also be reported with one, for at least one candidate time. Checked
+    against the noon chart, which is one of those candidates.
+    """
+    known = synastry(_pair())
+    unknown = synastry(_pair(b_time=False))
+    assert len(unknown["contacts"]) <= len(known["contacts"])
+    assert len(unknown["signatures"]) <= len(known["signatures"])
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

@@ -151,12 +151,16 @@ was invisible on the primary reference chart.
 | Dasha sub-periods lost 5 days of their parent | `date + timedelta` truncates to whole days, so chaining additions compounded the error. Boundaries are now measured from a fixed anchor |
 | One flat orb used for every body in synastry | the tight orb that is correct for asteroids discarded a Sun-Moon conjunction at 7 deg and Venus on the Descendant at 7 deg, so a chart loaded with partnership signatures read as having none. `synastry.py` now sets the orb from the pair and names the classic contacts so a wide canonical aspect cannot be filtered away |
 | House overlay dropped the angles | one person's Ascendant in the other's 7th is the most direct partnership statement available and it was invisible. Caught by a reader who knew their own chart better than the filter did |
+| Synastry answered an unknown birth time from the noon chart | every other endpoint reports a `time_window`; `/synastry` had none, so a noon chart's angles and house overlays came back looking as solid as a real one. The Ascendant covers all 360 deg in a day, so those are not weak findings, they are noise. `/synastry` now returns only contacts that held for the whole birth day and withholds the rest |
+| `Venus on the Descendant` existed in one direction only | `a` is person A's body and `b` is person B's, so a signature without its mirror depends on argument order. B's Venus exactly on A's Descendant returned **no signatures at all** while the reverse returned it. The three Juno signatures had the same gap. The table is now asserted symmetric by test |
+| Every axis signature was reported twice | `dsc` is always `asc` + 180, so "Venus conjunct the Descendant" and "Venus opposite the Ascendant" are one fact with one orb. Both were listed, so the headline signature list, which is what a reader reads first, was inflated. Each axis fact is now named once |
+| `mutual_seventh` indexed `SIGNS` without `% 360` | an ascendant of exactly 360.0 raised IndexError, and a slightly negative one indexed backwards and returned Pisces. The wrong sign that looks like an answer is the worse half of this |
 
 The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**345 named tests across 21 files + a seeded 1,000-chart fuzz harness.**
+**384 named tests across 22 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with
@@ -174,6 +178,38 @@ FUZZ_N=200 python tests/test_fuzz.py  # quicker
 
 **The Dockerfile runs the whole suite as a build gate.** A chart regression fails
 the build rather than shipping.
+
+## Unknown birth times
+
+Every endpoint that can reports a `time_window`: with no birth time the
+chart is drawn at local noon **for display only**, and the window says which
+fields held all day and which depend on the missing time.
+
+`/synastry` is stricter, because a comparison has no display-only reading.
+With either time unknown it returns **only what held for the whole birth
+day** and omits the rest, with a plain-words `disclaimer` saying so. Nothing
+is reported as probable.
+
+What survives is decided per contact by the ephemeris, not per body by a
+rule:
+
+| | travel in a day | result |
+|---|---|---|
+| angles | 360 deg | never survive, so no angle contact, no house overlay read off them, no `mutual_seventh` |
+| Moon | ~13 deg | survives only where the whole arc stays inside the orb |
+| Sun, planets | under 1 deg | almost always survive |
+
+Each point enters as an interval of longitude rather than a value, and a
+known birth time is simply a zero-width interval. `test_synastry_window.py`
+pins that zero-width intervals reproduce the exact-time path exactly, so the
+two cannot drift. Orbs come back as `orb_min`/`orb_max`: with the time
+unknown there is no single orb to quote, and quoting one would be the same
+invention as using noon.
+
+The first version of this lived in the portal and marked uncertain Moon
+contacts as uncertain while still showing them. That was wrong. A contact
+that did not hold all day is not a weak finding, it is one that may not
+exist, and the portal had no ephemeris to decide which. Hence the move here.
 
 ## Deliberately not exposed
 

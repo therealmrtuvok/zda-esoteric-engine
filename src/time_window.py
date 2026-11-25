@@ -291,3 +291,99 @@ def transit_window(jd_start: float, jd_end: float, lat: float, lon: float,
         out["natal_house_whole_sign"][name] = summarise(segments(
             lambda j, L=p["longitude"]: whole_sign_house(L, natal(j).ascendant), jd_start, jd_end))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Comparing two charts when a birth time is unknown
+# ---------------------------------------------------------------------------
+
+#: The four angles complete a full circuit of the zodiac in one day, so over
+#: a whole birth day they cover every degree. That is asserted rather than
+#: sampled: sampling the Ascendant near the poles can step more than 180
+#: degrees between samples, which would unwrap wrongly and understate the
+#: arc. The honest value is "all of it".
+FULL_TURN = (0.0, 360.0)
+
+ANGLE_POINTS = ("asc", "mc", "dsc", "ic")
+
+
+def point_ranges(jd_start: float, jd_end: float, lat: float, lon: float,
+                 samples: int = 49) -> dict:
+    """
+    The unwrapped longitude interval each comparison point covers across the
+    window, for a chart whose birth time is unknown.
+
+    Planets are sampled and unwrapped, which is safe because the fastest of
+    them, the Moon, moves about 15 degrees a day and so a fraction of a
+    degree between samples. The angles are not sampled; see FULL_TURN.
+    """
+    from .synastry import chart_points
+
+    jds = [jd_start + (jd_end - jd_start) * i / (samples - 1) for i in range(samples)]
+    charts = [calc_chart_at_jd(j, lat, lon) for j in jds]
+    series: dict[str, list[float]] = {}
+    for chart in charts:
+        for name, value in chart_points(chart).items():
+            series.setdefault(name, []).append(value)
+
+    out = {}
+    for name, lons in series.items():
+        if name in ANGLE_POINTS:
+            out[name] = FULL_TURN
+            continue
+        unwrapped = [lons[0]]
+        for a, b in zip(lons, lons[1:]):
+            unwrapped.append(unwrapped[-1] + ((b - a + 180) % 360 - 180))
+        out[name] = (min(unwrapped), max(unwrapped))
+    return out
+
+
+def fixed_point_ranges(chart) -> dict:
+    """Zero-width intervals for a chart whose birth time is known."""
+    from .synastry import chart_points
+    return {name: (lon, lon) for name, lon in chart_points(chart).items()}
+
+
+def stable_signs(ranges: dict) -> dict:
+    """
+    Sign for each point, kept only where the point stayed in one sign across
+    the whole interval. Points that crossed a cusp are left out: a body that
+    could be in Pisces or Aries has no sign to report.
+    """
+    out = {}
+    for name, (lo, hi) in ranges.items():
+        if hi - lo >= 30:
+            continue
+        if _sign(lo) != _sign(hi):
+            continue
+        out[name] = {
+            "sign": _sign(lo),
+            "from_longitude": round(lo % 360, 4),
+            "to_longitude": round(hi % 360, 4),
+            "exact": lo == hi,
+        }
+    return out
+
+
+def midpoint_ranges(ranges_a: dict, ranges_b: dict) -> dict:
+    """
+    Composite midpoint interval for each shared point.
+
+    The midpoint of two intervals is the interval of the midpoints, so its
+    width is the mean of the two widths: half a day of Moon motion rather
+    than a whole one. It is still an interval, and stable_signs decides
+    whether it has a sign worth stating.
+    """
+    from .derived_charts import circular_midpoint
+    out = {}
+    for name, (a_lo, a_hi) in ranges_a.items():
+        if name not in ranges_b or name in ANGLE_POINTS:
+            continue
+        b_lo, b_hi = ranges_b[name]
+        lo = circular_midpoint(a_lo % 360, b_lo % 360)
+        # Keep the second endpoint on the same branch as the first, so an
+        # interval straddling 0 Aries stays unwrapped.
+        hi_raw = circular_midpoint(a_hi % 360, b_hi % 360)
+        hi = lo + ((hi_raw - lo) % 360)
+        out[name] = (lo, hi) if hi >= lo else (hi, lo)
+    return out

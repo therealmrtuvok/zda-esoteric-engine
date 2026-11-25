@@ -683,12 +683,91 @@ def profection(req: TargetDateRequest):
     return out
 
 
+def _synastry_all_day(req: PairRequest, chart_a, chart_b) -> dict:
+    """
+    Comparison of two charts when at least one birth time is unknown.
+
+    Only what held for the whole birth day. Nothing is drawn at noon and
+    nothing is reported as probable: a contact that depends on the unknown
+    time is absent, which is the only honest thing to say about it.
+
+    What survives is decided per finding rather than by category. The
+    angles never do, because they cover every degree in a day. The Moon
+    sometimes does, when its twelve or thirteen degrees of travel all sit
+    inside one orb. The Sun and the planets almost always do.
+    """
+    from src.synastry import stable_contacts, stable_house_overlay
+    from src.time_window import (fixed_point_ranges, midpoint_ranges,
+                                 point_ranges, stable_signs)
+
+    a_known = req.person_a._time_known
+    b_known = req.person_b._time_known
+
+    def ranges(person, chart, known):
+        if known:
+            return fixed_point_ranges(chart)
+        start, end = _birth_day_window(person)
+        return point_ranges(start, end, person.latitude, person.longitude)
+
+    ra = ranges(req.person_a, chart_a, a_known)
+    rb = ranges(req.person_b, chart_b, b_known)
+
+    contacts = stable_contacts(ra, rb)
+
+    # Give what can be given. An Ascendant sign is knowable for whichever
+    # person has a time, even when the comparison between the two is not.
+    angles: dict = {}
+    if a_known:
+        angles["a_ascendant_sign"] = SIGNS[int(chart_a.ascendant % 360 // 30)]
+    if b_known:
+        angles["b_ascendant_sign"] = SIGNS[int(chart_b.ascendant % 360 // 30)]
+
+    unknown = [n for n, k in (("person_a", a_known), ("person_b", b_known)) if not k]
+    return {
+        "signatures": [c for c in contacts if c["signature"]],
+        "contacts": contacts,
+        "angles": angles,
+        "person_a_in_person_b_houses": stable_house_overlay(ra, rb["asc"]),
+        "person_b_in_person_a_houses": stable_house_overlay(rb, ra["asc"]),
+        "composite_positions": stable_signs(midpoint_ranges(ra, rb)),
+        "time_window": {
+            "all_day_only": True,
+            "unknown_times": unknown,
+            "person_a_time_known": a_known,
+            "person_b_time_known": b_known,
+            "orb_form": "orb_min and orb_max, not orb: with the time unknown "
+                        "there is no single orb to quote.",
+            "omitted": [
+                "aspects (superseded by contacts, which carries the orb span)",
+                "the house overlay read off an unknown Ascendant",
+                "mutual_seventh and the Ascendant comparison",
+            ],
+            "disclaimer":
+                "A birth time is missing, so this shows only what was true for "
+                "the whole of that birth day. Nothing here was drawn at noon. "
+                "The Ascendant moves through all twelve signs in a day, so the "
+                "angles, the house overlays and anything about whose seventh "
+                "house you sit in cannot be given at all, and are left out "
+                "rather than guessed. The Moon moves about thirteen degrees, so "
+                "its contacts appear only where they held the whole day. The "
+                "Sun and the planets barely move, so what you see of them is "
+                "solid. Add a birth time and the rest becomes available.",
+        },
+    }
+
+
 @app.post("/synastry")
 def synastry(req: PairRequest):
     a = calc_chart(req.person_a.year, req.person_a.month, req.person_a.day,
                    _hour_ut(req.person_a), req.person_a.latitude, req.person_a.longitude)
     b = calc_chart(req.person_b.year, req.person_b.month, req.person_b.day,
                    _hour_ut(req.person_b), req.person_b.latitude, req.person_b.longitude)
+
+    # With a time missing, the noon chart is not a weaker answer, it is a
+    # different person's chart. Everything time-dependent is withheld.
+    if not (req.person_a._time_known and req.person_b._time_known):
+        return _synastry_all_day(req, a, b)
+
     pa, pb = _positions_dict(a), _positions_dict(b)
     report = synastry_report(a, b)
     # "aspects" and "composite_positions" are the original contract and stay at

@@ -21,6 +21,13 @@ from src.pinnacles import pinnacles_report
 from src.inclusion import inclusion_table, compare_inclusion
 from src.degree_theory import chart_degree_theory
 from src.time_window import astrology_window, human_design_window
+from src import asteroids as asteroid_layer
+from src.synastry import synastry_report
+from src.vedic import vedic_chart
+# NOTE: src/ashtakoota.py is deliberately NOT imported. It scores two
+# charts from the Moon positions alone and reports a confident number,
+# which is not a reading anyone can act on. Do not expose it without
+# asking first.
 
 app = FastAPI(title="ZDA Esoteric Engine", version="0.1.0")
 
@@ -683,9 +690,21 @@ def synastry(req: PairRequest):
     b = calc_chart(req.person_b.year, req.person_b.month, req.person_b.day,
                    _hour_ut(req.person_b), req.person_b.latitude, req.person_b.longitude)
     pa, pb = _positions_dict(a), _positions_dict(b)
+    report = synastry_report(a, b)
+    # "aspects" and "composite_positions" are the original contract and stay at
+    # the top level untouched. Everything else is additive. The new keys come
+    # from src/synastry.py, which sets the orb from the PAIR of bodies rather
+    # than applying one flat value: a tight orb is right for asteroids and
+    # wrong for the luminaries, where it discards a Sun-Moon conjunction at
+    # 7 degrees. See ARCHITECTURE.md.
     return {
         "aspects": synastry_aspects(pa, pb),
         "composite_positions": _label_positions(composite_positions(pa, pb)),
+        "signatures": report["signatures"],
+        "contacts": report["contacts"],
+        "angles": report["angles"],
+        "person_a_in_person_b_houses": report["a_in_b_houses"],
+        "person_b_in_person_a_houses": report["b_in_a_houses"],
     }
 
 
@@ -847,6 +866,117 @@ def interpret(req: NatalRequest):
             "human_design": hd,
             "numerology": num,
             "interpretation": interpret_chart(human_design=hd, numerology=num),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# Asteroid and sidereal endpoints
+# ---------------------------------------------------------------------------
+@app.post("/asteroids")
+def asteroids(req: NatalRequest):
+    """The closed asteroid set, with aspects to the natal chart.
+
+    Bodies whose ephemeris file is not installed come back under
+    "unavailable" rather than being dropped, so a caller can tell "not
+    installed" apart from "formed no aspect". Run fetch_asteroid_ephe.sh to
+    install them.
+    """
+    hour_ut = _hour_ut(req)
+    try:
+        chart = calc_chart(req.year, req.month, req.day, hour_ut,
+                           req.latitude, req.longitude)
+        jd = chart.julian_day
+        data = asteroid_layer.asteroid_positions(jd)
+
+        targets = {name: p.longitude for name, p in chart.planets.items()}
+        targets["asc"] = chart.ascendant
+        targets["mc"] = chart.mc
+        targets["dsc"] = (chart.ascendant + 180) % 360
+
+        positions = {}
+        for name, body in data["positions"].items():
+            sign, degree = longitude_to_sign_degree(body.longitude)
+            meaning = asteroid_layer.meaning(name)
+            positions[name] = {
+                "longitude": round(body.longitude, 4),
+                "sign": sign,
+                "degree_in_sign": round(degree, 3),
+                "retrograde": body.retrograde,
+                "house": whole_sign_house(body.longitude, chart.ascendant),
+                "display": planet_sign_str(body.longitude, body.retrograde),
+                "title": meaning.title,
+                "question": meaning.question,
+                "gift": meaning.gift,
+                "shadow": meaning.shadow,
+            }
+
+        return {
+            "birth": _birth_block(req),
+            "positions": positions,
+            "unavailable": data["unavailable"],
+            "aspects": asteroid_layer.asteroid_aspects(jd, targets),
+            "max_orb": asteroid_layer.MAX_ORB,
+            "note": ("A closed set of bodies with tight orbs. There are over "
+                     "a million catalogued asteroids, so an open set with "
+                     "planetary orbs would always find something."),
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class VedicRequest(NatalRequest):
+    """Birth data plus an OPTIONAL date to read the dasha against.
+
+    Not TargetDateRequest, which requires the date: the sidereal positions and
+    nakshatras need only the birth moment, and forcing a caller who wants the
+    chart alone to invent a target date would be a worse API. Left out, the
+    dasha is reported as of today.
+    """
+    target_date: str | None = None
+
+    def resolved_target(self) -> DateType | None:
+        if not self.target_date:
+            return None
+        try:
+            return DateType.fromisoformat(self.target_date)
+        except ValueError as exc:
+            raise ValueError(
+                f"target_date must be YYYY-MM-DD, got {self.target_date!r}"
+            ) from exc
+
+
+@app.post("/vedic")
+def vedic(req: VedicRequest):
+    """Sidereal chart, nakshatras, and the Vimshottari dasha.
+
+    The dasha is the reason this endpoint exists: a 120-year clock set at
+    birth, which nothing else here provides. Positions alone are available
+    from any ephemeris.
+
+    The dasha runs from the LOCAL birth date, which can differ from the UT
+    date the positions are computed for, so both are passed separately.
+    """
+    hour_ut = _hour_ut(req)
+    # A malformed target_date is the caller's mistake, so it must surface as a
+    # 400 rather than being swallowed by the 500 handler below.
+    try:
+        on_date = req.resolved_target()
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    try:
+        birth_local = DateType(req.year, req.month, req.day)
+        chart = vedic_chart(req.year, req.month, req.day, hour_ut,
+                            req.latitude, req.longitude,
+                            birth_date=birth_local, on_date=on_date)
+        return {
+            "birth": _birth_block(req),
+            **chart,
+            "note": ("Sidereal (Lahiri). The janma nakshatra is the most "
+                     "birth-time-sensitive value in the chart: it seeds the "
+                     "entire dasha timeline, so a few minutes of error can "
+                     "move every date."),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

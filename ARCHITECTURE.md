@@ -65,7 +65,8 @@ src/
                       compared, and the angles are included
   ashtakoota.py       the traditional 36-point Vedic compatibility score. Names
                       where sources disagree instead of picking one silently
-api/main.py           FastAPI. 14 endpoints + /health
+api/main.py           FastAPI. 16 endpoints + /health. /ashtakoota is
+                      deliberately absent, see below
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
 tools/build_calendar.py     builds a personal energy calendar for a date range
 tools/calendar-template.html  the calendar page, data inlined at build time
@@ -155,7 +156,7 @@ The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**323 named tests across 20 files + a seeded 1,000-chart fuzz harness.**
+**345 named tests across 21 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with
@@ -173,6 +174,18 @@ FUZZ_N=200 python tests/test_fuzz.py  # quicker
 
 **The Dockerfile runs the whole suite as a build gate.** A chart regression fails
 the build rather than shipping.
+
+## Deliberately not exposed
+
+`src/ashtakoota.py` is complete and tested but has **no endpoint**, and
+`api/main.py` does not import it. It derives eight factors from the two
+sidereal Moon positions alone, ignores everything else in both charts, and
+then reports a confident number out of 36. That is a screening heuristic, not
+a reading, and the output is not legible to a reader without a glossary.
+
+`tests/test_api_contract.py` asserts the absence. Do not wire it up without
+asking first. If a compatibility score is wanted, build one that reads the
+whole chart.
 
 ## Ephemeris data
 

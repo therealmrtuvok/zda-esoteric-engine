@@ -61,6 +61,8 @@ src/
   asteroids.py        a CLOSED set of 11 small bodies, tight orbs, gift+shadow
   vedic.py            sidereal positions, 27 nakshatras with padas, and the
                       Vimshottari dasha: a 120-year clock set at birth
+  synastry.py         chart comparison. Orb depends on WHICH bodies are being
+                      compared, and the angles are included
 api/main.py           FastAPI. 14 endpoints + /health
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
 tools/build_calendar.py     builds a personal energy calendar for a date range
@@ -144,12 +146,14 @@ was invisible on the primary reference chart.
 | Master numbers preserved inside the pinnacle inputs | changed 24.7% of all challenge sets; invisible unless you diff against a second implementation |
 | `test_divine_triangle.py` defined 15 tests and ran none | no `__main__` block, so running it as a script exited 0 |
 | Dasha sub-periods lost 5 days of their parent | `date + timedelta` truncates to whole days, so chaining additions compounded the error. Boundaries are now measured from a fixed anchor |
+| One flat orb used for every body in synastry | the tight orb that is correct for asteroids discarded a Sun-Moon conjunction at 7 deg and Venus on the Descendant at 7 deg, so a chart loaded with partnership signatures read as having none. `synastry.py` now sets the orb from the pair and names the classic contacts so a wide canonical aspect cannot be filtered away |
+| House overlay dropped the angles | one person's Ascendant in the other's 7th is the most direct partnership statement available and it was invisible. Caught by a reader who knew their own chart better than the filter did |
 
 The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**259 named tests across 18 files + a seeded 1,000-chart fuzz harness.**
+**284 named tests across 19 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with

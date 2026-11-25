@@ -54,6 +54,13 @@ src/
                       never restated
   numerology_meanings.py  personal month and personal day copy, master numbers
                       included
+  number_core.py      one source of truth for number meanings; contexts apply a
+                      vector to a number rather than restating its theme
+  inclusion.py        name letter distribution vs expected occurrence, weighted
+                      by how rare a missing number actually is
+  asteroids.py        a CLOSED set of 11 small bodies, tight orbs, gift+shadow
+  vedic.py            sidereal positions, 27 nakshatras with padas, and the
+                      Vimshottari dasha: a 120-year clock set at birth
 api/main.py           FastAPI. 14 endpoints + /health
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
 tools/build_calendar.py     builds a personal energy calendar for a date range
@@ -134,12 +141,15 @@ was invisible on the primary reference chart.
 | Chiron included in HD activations | HD uses exactly 13 points; Chiron completed nothing on the reference chart |
 | Every 4/6 profile got an unnamed cross | the 88 deg arc spans 15.64 gate-widths, so 4/6 lands 16 gates back while reference tables assume 15. Fixed by keying the lookup on (sun gate, angle), not the four-gate quartet |
 | Personal year from the calendar year | it runs birthday to birthday, based on the year of the last birthday |
+| Master numbers preserved inside the pinnacle inputs | changed 24.7% of all challenge sets; invisible unless you diff against a second implementation |
+| `test_divine_triangle.py` defined 15 tests and ran none | no `__main__` block, so running it as a script exited 0 |
+| Dasha sub-periods lost 5 days of their parent | `date + timedelta` truncates to whole days, so chaining additions compounded the error. Boundaries are now measured from a fixed anchor |
 
 The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**89 named tests + a seeded 1,000-chart fuzz harness.**
+**259 named tests across 18 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with
@@ -166,6 +176,23 @@ planet `.se1` files bundled.
 **Chiron and Juno require `data/ephe/seas_18.se1`** (bundled, 223 KB). Moshier
 cannot compute asteroids. `EPHE_PATH` env var points at it; the Dockerfile sets
 `ENV EPHE_PATH=/app/data/ephe`.
+
+**Numbered asteroids past the big four each need their own data file**, which
+`seas_18.se1` does not contain. `./fetch_asteroid_ephe.sh` downloads the seven
+used by `src/asteroids.py` into `ephe_ast/`, which is **gitignored**: the data is
+Astrodienst's and this repo is public. Files bucket by thousands, so Eros (433)
+lands in `ast0/` while Lilith (1181) and Amor (1221) land in `ast1/` — getting
+that wrong is what makes a download 404. Without the files those bodies are
+reported as `unavailable`; they never silently read as 0 Aries.
+
+Two traps worth knowing, both already fixed and both covered by tests:
+
+- Every function here calls `set_ephe_path`, so that value **must** carry the
+  asteroid directory. Setting it to the bundled directory alone silently breaks
+  every asteroid lookup made afterwards in the same process.
+- `swe.get_ayanamsa_ut` omits a nutation correction that `FLG_SIDEREAL` applies,
+  so it disagrees with the positions it supposedly describes by about 8.2
+  arcseconds. `vedic.py` reports `get_ayanamsa_ex_ut` instead.
 
 `/health` recomputes the reference chart on every call and reports its arcminute
 error, so a bad deploy is loud rather than silently wrong.

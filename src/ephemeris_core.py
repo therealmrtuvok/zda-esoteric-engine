@@ -38,7 +38,28 @@ def _find_ephe_path() -> str:
     return "/usr/share/swisseph"  # system fallback
 
 
-_EPHE_PATH = _find_ephe_path()
+# Numbered asteroids beyond the big four each need their own data file, which
+# the kerykeion bundle does not ship. fetch_asteroid_ephe.sh downloads them
+# into ephe_ast/ (gitignored). Append it to the search path so the asteroid
+# bodies resolve; Swiss Ephemeris takes several paths separated by os.pathsep
+# and looks for astN/ subdirectories under each.
+_ASTEROID_EPHE = os.path.join(os.path.dirname(__file__), "..", "ephe_ast")
+
+
+def _ephe_search_path() -> str:
+    """Bundled ephemeris first, then the optional asteroid directory.
+
+    Every function here calls set_ephe_path with this value. It must include
+    the asteroid directory, because any call that resets the path to the
+    bundled directory alone silently breaks asteroid lookups made afterwards.
+    """
+    base = _find_ephe_path()
+    if os.path.isdir(_ASTEROID_EPHE):
+        return base + os.pathsep + os.path.abspath(_ASTEROID_EPHE)
+    return base
+
+
+_EPHE_PATH = _ephe_search_path()
 
 # Swiss Ephemeris planet IDs
 _PLANET_IDS = {
@@ -117,6 +138,106 @@ def calc_chart(year: int, month: int, day: int, hour_ut: float,
         armc=ascmc_p[2],
         houses_placidus=list(cusps_p),      # 12 elements, 0-indexed (cusps[0] = 1st house = Asc)
         houses_whole_sign=list(cusps_w),
+    )
+
+
+# Sidereal (Vedic) support. Lahiri is the Indian government standard and the
+# default here; the others are offered because an engine that hard-codes one
+# ayanamsa cannot be checked against a chart cast with another.
+AYANAMSAS = {
+    "lahiri": swe.SIDM_LAHIRI,
+    "raman": swe.SIDM_RAMAN,
+    "krishnamurti": swe.SIDM_KRISHNAMURTI,
+    "fagan_bradley": swe.SIDM_FAGAN_BRADLEY,
+    "true_citra": swe.SIDM_TRUE_CITRA,
+}
+
+DEFAULT_AYANAMSA = "lahiri"
+
+
+def sidereal_positions(year: int, month: int, day: int, hour_ut: float,
+                       ayanamsa: str = DEFAULT_AYANAMSA) -> dict:
+    """Sidereal longitudes for all bodies, plus the ayanamsa value used.
+
+    Returns the same Planet objects as calc_chart, with longitudes shifted by
+    the ayanamsa, and an extra "_ayanamsa" float. The leading underscore keeps
+    it from colliding with a body name.
+    """
+    if ayanamsa not in AYANAMSAS:
+        raise ValueError(
+            f"unknown ayanamsa {ayanamsa!r}; known: {', '.join(AYANAMSAS)}"
+        )
+    swe.set_ephe_path(_EPHE_PATH)
+    swe.set_sid_mode(AYANAMSAS[ayanamsa], 0, 0)
+    jd = swe.julday(year, month, day, hour_ut)
+    flags = _FLAGS | swe.FLG_SIDEREAL
+
+    out = {}
+    for name, pid in _PLANET_IDS.items():
+        result, _flag = swe.calc_ut(jd, pid, flags)
+        lon_val, lat_val, dist, spd, *_ = result
+        out[name] = Planet(
+            name=name,
+            longitude=lon_val % 360,
+            latitude=lat_val,
+            distance=dist,
+            speed=spd,
+            retrograde=spd < 0,
+        )
+    # get_ayanamsa_ut omits the nutation correction that FLG_SIDEREAL does
+    # apply, leaving a systematic ~8.2 arcsecond gap between the reported
+    # ayanamsa and the one the positions were actually computed with. The _ex
+    # form returns (flag, value) and matches the calculation exactly.
+    _flag_out, ayanamsa_applied = swe.get_ayanamsa_ex_ut(jd, flags)
+    out["_ayanamsa"] = ayanamsa_applied
+    return out
+
+
+def sidereal_ascmc(year: int, month: int, day: int, hour_ut: float,
+                   lat: float, lon: float,
+                   ayanamsa: str = DEFAULT_AYANAMSA) -> tuple[float, float]:
+    """Sidereal (ascendant, MC). Houses must be requested with FLG_SIDEREAL,
+    not computed tropically and shifted afterwards."""
+    if ayanamsa not in AYANAMSAS:
+        raise ValueError(f"unknown ayanamsa {ayanamsa!r}")
+    swe.set_ephe_path(_EPHE_PATH)
+    swe.set_sid_mode(AYANAMSAS[ayanamsa], 0, 0)
+    jd = swe.julday(year, month, day, hour_ut)
+    _cusps, ascmc = swe.houses_ex(jd, lat, lon, b"W", swe.FLG_SIDEREAL)
+    return ascmc[0] % 360, ascmc[1] % 360
+
+
+class MinorPlanetUnavailable(RuntimeError):
+    """A numbered asteroid's ephemeris data file is not installed.
+
+    Raised rather than returning None or a zero longitude: a missing body
+    must never be mistaken for one sitting at 0 Aries.
+    """
+
+
+def calc_minor_planet(jd: float, number: int) -> Planet:
+    """Position of a numbered minor planet.
+
+    Takes the minor planet number, not a name: this module stays ignorant of
+    which asteroids the project considers meaningful (see src/asteroids.py),
+    which also keeps the two modules from importing each other.
+    """
+    swe.set_ephe_path(_EPHE_PATH)
+    try:
+        result, _flag = swe.calc_ut(jd, swe.AST_OFFSET + number, _FLAGS)
+    except Exception as exc:  # swisseph raises its own Error type
+        raise MinorPlanetUnavailable(
+            f"minor planet {number} is not available: {exc}. "
+            f"Run ./fetch_asteroid_ephe.sh to download its data file."
+        ) from exc
+    lon_val, lat_val, dist, spd, *_ = result
+    return Planet(
+        name=f"minor_{number}",
+        longitude=lon_val % 360,
+        latitude=lat_val,
+        distance=dist,
+        speed=spd,
+        retrograde=spd < 0,
     )
 
 

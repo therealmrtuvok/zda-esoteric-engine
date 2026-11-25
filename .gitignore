@@ -20,3 +20,8 @@ energy-calendar.html
 roadmap-data.json
 roadmap-calendar.html
 /out/
+
+# Swiss Ephemeris asteroid data files (Astrodienst's data, not ours; ~550 KB).
+# Each numbered asteroid needs its own file and the bundled ephemeris carries
+# only the big four. Re-fetch with ./fetch_asteroid_ephe.sh
+ephe_ast/

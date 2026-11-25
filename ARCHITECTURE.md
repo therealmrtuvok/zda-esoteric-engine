@@ -63,6 +63,8 @@ src/
                       Vimshottari dasha: a 120-year clock set at birth
   synastry.py         chart comparison. Orb depends on WHICH bodies are being
                       compared, and the angles are included
+  ashtakoota.py       the traditional 36-point Vedic compatibility score. Names
+                      where sources disagree instead of picking one silently
 api/main.py           FastAPI. 14 endpoints + /health
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
 tools/build_calendar.py     builds a personal energy calendar for a date range
@@ -153,7 +155,7 @@ The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**284 named tests across 19 files + a seeded 1,000-chart fuzz harness.**
+**323 named tests across 20 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with

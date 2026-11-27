@@ -323,6 +323,54 @@ def test_synastry_unknown_time_contacts_are_a_subset_of_the_known_ones():
     assert len(unknown["contacts"]) <= len(known["contacts"])
     assert len(unknown["signatures"]) <= len(known["signatures"])
 
+
+# ------------------------------------------ /vedic house rulers (additive)
+
+def test_vedic_returns_a_ruler_entry_for_all_twelve_houses():
+    r = vedic(VedicRequest(**REF_A))
+    rulers = r["house_rulers"]
+    assert [h["house"] for h in rulers] == list(range(1, 13))
+
+
+def test_vedic_house_rulers_did_not_displace_the_existing_payload():
+    """
+    The field was added, not swapped in. Every key a caller already relied
+    on has to survive, because the portal reads this endpoint today.
+    """
+    r = vedic(VedicRequest(**REF_A))
+    for key in ("planets", "lagna", "dasha", "janma_nakshatra", "ayanamsa",
+                "moon_rashi", "mc", "birth"):
+        assert key in r, key
+
+
+def test_vedic_house_ruler_summary_partitions_the_houses():
+    r = vedic(VedicRequest(**REF_A))
+    s = r["house_ruler_summary"]
+    assert set(s["empty_houses"]) | set(s["occupied_houses"]) == set(range(1, 13))
+    assert not set(s["empty_houses"]) & set(s["occupied_houses"])
+
+
+def test_vedic_house_rulers_agree_with_the_planet_positions_returned():
+    """The two halves of the response are computed from one chart, so a
+    planet's reported house must match the house it occupies in the overlay."""
+    r = vedic(VedicRequest(**REF_A))
+    occupied = {}
+    for h in r["house_rulers"]:
+        for name in h["occupants"]:
+            occupied[name] = h["house"]
+    for name, p in r["planets"].items():
+        if "house" in p and name in occupied:
+            assert occupied[name] == p["house"], name
+
+
+def test_vedic_house_rulers_locate_every_lord_that_is_a_returned_planet():
+    """No house should report an unlocated lord here: all seven classical
+    rulers are in the payload, so a None would mean a name mismatch."""
+    r = vedic(VedicRequest(**REF_A))
+    for h in r["house_rulers"]:
+        assert h["lord_house"] is not None, h["house"]
+        assert 1 <= h["lord_house"] <= 12
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     passed = failed = 0

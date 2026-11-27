@@ -65,6 +65,9 @@ src/
                       compared, and the angles are included
   ashtakoota.py       the traditional 36-point Vedic compatibility score. Names
                       where sources disagree instead of picking one silently
+  house_rulers.py     reads every house through the lord of its sign, so the
+                      empty ones stop being silent. Emptiness and the lord's
+                      dignity stay two separate facts
 api/main.py           FastAPI. 16 endpoints + /health. /ashtakoota is
                       deliberately absent, see below
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
@@ -160,7 +163,7 @@ The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**384 named tests across 22 files + a seeded 1,000-chart fuzz harness.**
+**420 named tests across 24 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with
@@ -210,6 +213,38 @@ The first version of this lived in the portal and marked uncertain Moon
 contacts as uncertain while still showing them. That was wrong. A contact
 that did not hold all day is not a weak finding, it is one that may not
 exist, and the portal had no ephemeris to decide which. Hence the move here.
+
+## Empty houses are not silent houses
+
+Most houses in most charts hold no planet. A reading that discusses only the
+occupied ones is therefore silent about most of a life, which is a gap in the
+technique, not a fact about the person. `src/house_rulers.py` closes it: the
+sign on the house gives its lord, and the lord's own house, sign, dignity and
+retrograde state say how that area of life actually operates. Six of twelve
+houses routing their lord into one house is the single most useful thing the
+module surfaces, so `ruler_summary` reports it directly.
+
+Whole-sign houses, traditional seven-planet rulerships. Rahu and Ketu occupy
+and rule nothing, so a house holding only a node reports both `occupants` and
+`node_only` rather than resolving a question the traditions disagree on.
+
+Two restraints are deliberate and both are tested:
+
+**"Empty means easier" is not encoded.** Empty tends toward fewer competing
+agendas, but the lord's condition decides whether the area runs easily. An
+empty house with a debilitated lord is quiet, not easy, and those are
+different readings. The output gives a reader both halves and no verdict.
+
+**Dignity precedence does not delete facts.** Mercury is the one classical
+ruler that exalts in a sign it owns, so `state` reads `exalted` there while
+`own_sign` stays true. "Exalted and at home" is a third reading, not either
+of the two. A test asserts Mercury/Virgo is the only such overlap, so if a
+second one ever appears the precedence comment has stopped being true.
+
+Exposed additively on `/vedic` as `house_rulers` and `house_ruler_summary`;
+a contract test asserts the existing payload was not displaced. `moolatrikona`
+is not implemented, and `neutral` therefore means only "none of own sign,
+exalted or debilitated" rather than a positive claim about strength.
 
 ## Deliberately not exposed
 

@@ -23,6 +23,7 @@ from src.degree_theory import chart_degree_theory
 from src.time_window import astrology_window, human_design_window
 from src import asteroids as asteroid_layer
 from src.synastry import synastry_report
+from src.house_rulers import house_rulers, ruler_summary
 from src.vedic import vedic_chart
 # NOTE: src/ashtakoota.py is deliberately NOT imported. It scores two
 # charts from the Moon positions alone and reports a confident number,
@@ -1049,9 +1050,19 @@ def vedic(req: VedicRequest):
         chart = vedic_chart(req.year, req.month, req.day, hour_ut,
                             req.latitude, req.longitude,
                             birth_date=birth_local, on_date=on_date)
+
+        # Every house read through its lord, not just the occupied ones.
+        # Most houses in most charts are empty, so a reading that only
+        # covers the occupied ones is silent about most of a life. Added
+        # additively: nothing above changes shape.
+        lons = {name: p["longitude"] for name, p in chart["planets"].items()}
+        rulers = house_rulers(chart["lagna"]["longitude"], lons)
+
         return {
             "birth": _birth_block(req),
             **chart,
+            "house_rulers": rulers,
+            "house_ruler_summary": ruler_summary(rulers),
             "note": ("Sidereal (Lahiri). The janma nakshatra is the most "
                      "birth-time-sensitive value in the chart: it seeds the "
                      "entire dasha timeline, so a few minutes of error can "

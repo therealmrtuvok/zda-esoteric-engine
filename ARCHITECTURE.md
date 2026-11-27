@@ -68,7 +68,10 @@ src/
   house_rulers.py     reads every house through the lord of its sign, so the
                       empty ones stop being silent. Emptiness and the lord's
                       dignity stay two separate facts
-api/main.py           FastAPI. 16 endpoints + /health. /ashtakoota is
+  year_ahead.py       composes five running cycles onto one dated timeline.
+                      Each layer is read in its own zodiac and each loses a
+                      different amount to an unknown birth time
+api/main.py           FastAPI. 18 endpoints + /health. /ashtakoota is
                       deliberately absent, see below
 tools/gen_design_chart.py   emits an id-addressable Design Chart SVG for data binding
 tools/build_calendar.py     builds a personal energy calendar for a date range
@@ -157,13 +160,15 @@ was invisible on the primary reference chart.
 | Synastry answered an unknown birth time from the noon chart | every other endpoint reports a `time_window`; `/synastry` had none, so a noon chart's angles and house overlays came back looking as solid as a real one. The Ascendant covers all 360 deg in a day, so those are not weak findings, they are noise. `/synastry` now returns only contacts that held for the whole birth day and withholds the rest |
 | `Venus on the Descendant` existed in one direction only | `a` is person A's body and `b` is person B's, so a signature without its mirror depends on argument order. B's Venus exactly on A's Descendant returned **no signatures at all** while the reverse returned it. The three Juno signatures had the same gap. The table is now asserted symmetric by test |
 | Every axis signature was reported twice | `dsc` is always `asc` + 180, so "Venus conjunct the Descendant" and "Venus opposite the Ascendant" are one fact with one orb. Both were listed, so the headline signature list, which is what a reader reads first, was inflated. Each axis fact is now named once |
+| The year ahead span was advanced with a month helper that normalises to the 1st | so every span that did not start on the 1st ended inside its own starting month. A 12 month request from mid-August returned a two week window. It looked correct because the smoke test started on the 1st, where the two are identical. Spans now advance by day-of-month with a documented clamp for months that lack the day |
+| The unknown-time dasha sampled the UT birth day | the day whose hours are unknown is the LOCAL one. At UTC-10 that is a 10 hour error in which window gets checked, so the wrong 24 hours were being cleared as safe |
 | `mutual_seventh` indexed `SIGNS` without `% 360` | an ascendant of exactly 360.0 raised IndexError, and a slightly negative one indexed backwards and returned Pisces. The wrong sign that looks like an answer is the worse half of this |
 
 The 4/6 bug was found by the fuzz harness on its first run.
 
 ## Verification
 
-**420 named tests across 24 files + a seeded 1,000-chart fuzz harness.**
+**475 named tests across 25 files + a seeded 1,000-chart fuzz harness.**
 
 - `tests/test_acceptance_*.py` — reference chart is a public figure with Rodden
   AA data, so expected values come from outside this engine. Angles agree with
@@ -245,6 +250,50 @@ Exposed additively on `/vedic` as `house_rulers` and `house_ruler_summary`;
 a contract test asserts the existing payload was not displaced. `moolatrikona`
 is not implemented, and `neutral` therefore means only "none of own sign,
 exalted or debilitated" rather than a positive claim about strength.
+
+## The year ahead mixes zodiacs on purpose
+
+`src/year_ahead.py` and `/year-ahead` answer the question people actually
+ask, which is not "what is my personal year" but "what changes, when". It
+composes five cycles that are already running and resolves them onto one
+sorted timeline of dated events. The merged timeline is the whole point: a
+caller can get the five parts from five existing endpoints, but not the
+boundary arithmetic that reconciles them.
+
+The payload contains both zodiacs, deliberately. Profections are a tropical
+technique and the Vimshottari dasha is sidereal, and the two are about 24
+degrees apart, so reading the Lord of the Year off a sidereal Ascendant
+would put roughly one year in three in the wrong sign. Every section names
+its own `zodiac` and a test asserts those labels, because the failure here
+is silent.
+
+**An unknown birth time does not thin this evenly, and that asymmetry is the
+reason the module exists rather than a caller stitching the parts together:**
+
+| layer | without a birth time |
+|---|---|
+| personal year, month, pinnacles | unaffected, date arithmetic only |
+| profected house | unaffected, age arithmetic only |
+| profected sign, Lord of the Year | withheld, the Ascendant covers 360 deg in a day |
+| dasha | withheld unless every hour of the birth day agrees |
+| transiting sign changes | unaffected, the sky on a date is fixed |
+| transiting natal houses | withheld, counted from the lagna |
+
+The dasha case is the subtle one. A stable janma nakshatra is **not**
+sufficient. The balance remaining at birth also depends on how far into the
+nakshatra the Moon had travelled, and that moves every boundary date by up
+to the length of a whole mahadasha, which is twenty years for Venus. So the
+birth day is sampled hour by hour, in LOCAL clock time rather than UT, and a
+period is named only if every sample agrees. On the reference chart the
+nakshatra is stable and the dasha is still withheld, which is pinned as a
+test so an implementation that checks only the nakshatra fails.
+
+Ingresses are scanned a day at a time at noon UT, which is also the honest
+resolution, and a retrograde re-entry is reported as its own ingress because
+a planet backing into the previous sign has genuinely returned to that
+theme. Timeline text states the fact and never advises; a test bans the
+verdict words, since an interpretation baked in here cannot be overridden by
+a caller who reads it differently.
 
 ## Deliberately not exposed
 

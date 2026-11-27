@@ -11,12 +11,15 @@ not installed, and a contract test should not depend on it.
 """
 import os
 import sys
+import contextlib
+from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("ENGINE_API_KEY", "contract-test-key")
 
 from api.main import (                                   # noqa: E402
-    app, asteroids, vedic, synastry, numerology,
+    app, asteroids, vedic, synastry, numerology, year_ahead,
+    YearAheadRequest,
     NatalRequest, VedicRequest, PairRequest, NumerologyRequest,
 )
 from fastapi import HTTPException                        # noqa: E402
@@ -370,6 +373,85 @@ def test_vedic_house_rulers_locate_every_lord_that_is_a_returned_planet():
     for h in r["house_rulers"]:
         assert h["lord_house"] is not None, h["house"]
         assert 1 <= h["lord_house"] <= 12
+
+
+# ------------------------------------------------------- /year-ahead contract
+
+def _ya(**kw):
+    return year_ahead(YearAheadRequest(**{**REF_A, "start_date": "2026-12-01", **kw}))
+
+
+def _ya_no_time(**kw):
+    req = {k: v for k, v in REF_A.items() if k != "birth_time"}
+    return year_ahead(YearAheadRequest(**{**req, "start_date": "2026-12-01", **kw}))
+
+
+def test_year_ahead_is_routed():
+    assert "/year-ahead" in _routes()
+
+
+def test_year_ahead_returns_a_sorted_timeline_inside_the_span():
+    r = _ya()
+    dates = [e["date"] for e in r["timeline"]]
+    assert dates == sorted(dates)
+    assert all(r["span"]["start"] <= d <= r["span"]["end"] for d in dates)
+
+
+def test_year_ahead_withholds_the_chart_layers_without_a_birth_time():
+    r = _ya_no_time()
+    assert r["birth_time_known"] is False
+    assert r["withheld"]
+    assert r["dasha"]["current"] is None
+    assert all(s["lord_of_year"] is None for s in r["lord_of_year"]["segments"])
+    assert r["slow_transits"]["houses_included"] is False
+
+
+def test_year_ahead_keeps_the_numerology_when_the_time_is_unknown():
+    """The layers degrade independently: numerology needs only the date."""
+    a, b = _ya()["numbers"], _ya_no_time()["numbers"]
+    assert a == b
+    assert b["personal_year_segments"]
+
+
+def test_year_ahead_names_the_zodiac_of_every_chart_section():
+    r = _ya()
+    assert r["lord_of_year"]["zodiac"] == "tropical"
+    assert r["dasha"]["zodiac"] == "sidereal"
+    assert r["slow_transits"]["zodiac"] == "sidereal"
+
+
+def test_year_ahead_carries_the_standard_birth_block():
+    assert _ya()["birth"]["time_known"] is True
+    assert _ya_no_time()["birth"]["time_known"] is False
+
+
+def test_year_ahead_rejects_a_span_outside_the_supported_range():
+    for bad in (0, -1, 61):
+        with contextlib.suppress(Exception):
+            _ya(months=bad)
+            raise AssertionError(f"months={bad} was accepted")
+
+
+def test_year_ahead_rejects_a_malformed_start_date_as_a_client_error():
+    try:
+        _ya(start_date="01/12/2026")
+        raise AssertionError("malformed start_date was accepted")
+    except HTTPException as e:
+        assert e.status_code == 400
+
+
+def test_year_ahead_rejects_a_start_date_before_the_birth_date():
+    try:
+        _ya(start_date="1950-01-01")
+        raise AssertionError("a start before birth was accepted")
+    except HTTPException as e:
+        assert e.status_code == 400
+
+
+def test_year_ahead_defaults_to_twelve_months_from_today():
+    r = year_ahead(YearAheadRequest(**REF_A))
+    assert r["span"]["months"] == 12
+    assert r["span"]["start"] == date.today().isoformat()
 
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

@@ -24,6 +24,7 @@ from src.time_window import astrology_window, human_design_window
 from src import asteroids as asteroid_layer
 from src.synastry import synastry_report
 from src.house_rulers import house_rulers, ruler_summary
+from src.year_ahead import year_ahead as _year_ahead
 from src.vedic import vedic_chart
 # NOTE: src/ashtakoota.py is deliberately NOT imported. It scores two
 # charts from the Moon positions alone and reports a confident number,
@@ -1068,5 +1069,61 @@ def vedic(req: VedicRequest):
                      "entire dasha timeline, so a few minutes of error can "
                      "move every date."),
         }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class YearAheadRequest(NatalRequest):
+    """Birth data, plus an optional span. Defaults to 12 months from today."""
+    start_date: str | None = None
+    months: int = 12
+
+
+@app.post("/year-ahead")
+def year_ahead(req: YearAheadRequest):
+    """The twelve months ahead, as one timeline.
+
+    Composes five cycles that are already running, each read in the zodiac
+    it belongs to: personal year and month, pinnacles, the Lord of the Year
+    by profection (tropical), the Vimshottari dasha (sidereal), and the slow
+    transits (sidereal). Every section names its own zodiac.
+
+    The value over calling the five endpoints separately is the merged
+    timeline: one sorted list of every dated change, which a caller cannot
+    assemble without re-deriving all the boundary arithmetic.
+
+    An unknown birth time does not thin this out evenly. Numerology needs
+    only the date and survives untouched; the profected house is age
+    arithmetic and survives; the Lord of the Year, the dasha and the natal
+    houses of the transiting bodies do not, and are listed in `withheld`
+    rather than computed from a noon chart.
+    """
+    if req.months < 1 or req.months > 60:
+        raise HTTPException(status_code=400,
+                            detail="months must be between 1 and 60")
+    try:
+        start = (DateType.fromisoformat(req.start_date)
+                 if req.start_date else DateType.today())
+    except ValueError:
+        raise HTTPException(status_code=400,
+                            detail="start_date must be YYYY-MM-DD")
+    birth_local = DateType(req.year, req.month, req.day)
+    if start < birth_local:
+        raise HTTPException(status_code=400,
+                            detail="start_date is before the birth date")
+    try:
+        out = _year_ahead(
+            birth_local,
+            year=req.year, month=req.month, day=req.day,
+            hour_ut=_hour_ut(req) if req._time_known else None,
+            lat=req.latitude if req._time_known else None,
+            lon=req.longitude if req._time_known else None,
+            utc_offset_hours=req.timezone_offset_hours or 0.0,
+            start=start, months=req.months,
+        )
+        out["birth"] = _birth_block(req)
+        return out
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

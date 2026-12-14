@@ -42,6 +42,18 @@ CLASSICAL = ["sun","moon","mercury","venus","mars","jupiter","saturn"]
 ORDER = CLASSICAL + ["uranus","neptune","pluto","true_node","chiron","juno"]
 
 
+
+def _ruler_cell(dp) -> str:
+    """
+    Degree ruler for a report column. Where traditional and modern disagree,
+    both are shown, traditional first.
+    """
+    if not dp["degree_ruler_traditional"]:
+        return "-"
+    if dp["degree_rulers_diverge"]:
+        return f"{dp['degree_ruler_traditional']} / {dp['degree_ruler_modern']}"
+    return dp["degree_ruler_traditional"]
+
 def report(name, birth, hour_ut, lat, lon, place, tz):
     ch = calc_chart(birth.year, birth.month, birth.day, hour_ut, lat, lon)
     hd = compute_hd_chart(birth.year, birth.month, birth.day, hour_ut, lat, lon)
@@ -72,11 +84,11 @@ def report(name, birth, hour_ut, lat, lon, place, tz):
             continue
         s, d = longitude_to_sign_degree(p.longitude)
         rx = "Rx" if p.retrograde else ""
-        dp = degree_profile(p.longitude)
+        dp = degree_profile(p.longitude, rulers="both")
         print(f"  {n:<11}{d:>6.2f} {s:<12}{rx:<3}"
               f"{whole_sign_house(p.longitude, ch.ascendant):^7}"
               f"{placidus_house(p.longitude, ch.houses_placidus):^8}"
-              f" {(dp['degree_sign'] or '-'):<14}{dp['degree_ruler'] or '-'}")
+              f" {(dp['degree_sign'] or '-'):<14}{_ruler_cell(dp)}")
         # 0 degree points have no degree sign and so no ruler. Skip, do not
         # let them accumulate under a None key in the tally.
         if dp['degree_ruler']:
@@ -93,9 +105,9 @@ def report(name, birth, hour_ut, lat, lon, place, tz):
 
     print("\n  DEGREE THEORY")
     for point, lon in (("Ascendant", ch.ascendant), ("Midheaven", ch.mc)):
-        dp = degree_profile(lon)
+        dp = degree_profile(lon, rulers="both")
         print(f"    {point:<11}{dp['sign']} {dp['degree']:<4}"
-              f"{(dp['degree_sign'] or '-'):<14}{dp['degree_ruler'] or '-'}")
+              f"{(dp['degree_sign'] or '-'):<14}{_ruler_cell(dp)}")
         if dp['notes']:
             degree_notes.append((point, dp))
     print("    degree rulers         : "

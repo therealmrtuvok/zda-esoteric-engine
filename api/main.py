@@ -390,7 +390,9 @@ def natal_astrology(req: NatalRequest):
         chart = calc_chart(req.year, req.month, req.day, hour_ut,
                            req.latitude, req.longitude)
         out = format_natal_chart(chart)
-        out["degree_theory"] = chart_degree_theory(chart)
+        # "both" so every degree carries the traditional and the modern ruler,
+        # spelled out wherever the two systems disagree.
+        out["degree_theory"] = chart_degree_theory(chart, rulers="both")
         out["birth"] = _birth_block(req)
         window = _time_window(req, lambda s, e: astrology_window(
             s, e, req.latitude, req.longitude))

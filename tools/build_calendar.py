@@ -205,7 +205,8 @@ def build(birth: date, hour_ut: float, lat: float, lon: float,
             # Degree theory for the transiting Sun. Gives every day a second
             # sign underneath the one the Sun is actually in.
             "sun_degree_sign": degree_profile(sun_lon)["degree_sign"],
-            "sun_degree_ruler": degree_profile(sun_lon)["degree_ruler"],
+            "sun_degree_ruler": degree_profile(sun_lon)["degree_ruler_traditional"],
+            "sun_degree_ruler_modern": degree_profile(sun_lon)["degree_ruler_modern"],
             "hd_windows": active,
             "aspects_active": asp_active,
             "aspects_exact": asp_exact,
@@ -287,9 +288,10 @@ def build(birth: date, hour_ut: float, lat: float, lon: float,
         # Degree theory for the natal chart. Keyed the same way as the
         # placements so the front end can join them without a lookup table.
         "degree_theory": {
-            **{n: degree_profile(pl.longitude) for n, pl in natal.planets.items()},
-            "ascendant": degree_profile(natal.ascendant),
-            "midheaven": degree_profile(natal.mc),
+            **{n: degree_profile(pl.longitude, rulers="both")
+               for n, pl in natal.planets.items()},
+            "ascendant": degree_profile(natal.ascendant, rulers="both"),
+            "midheaven": degree_profile(natal.mc, rulers="both"),
         },
         "interpretation": _interpretation(hd, birth),
         "hanging_gates": hanging,

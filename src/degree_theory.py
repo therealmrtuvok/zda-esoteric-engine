@@ -6,7 +6,9 @@ cycling Aries through Pisces two and a half times across the 30 degrees:
 
     1 Aries   2 Taurus  ...  12 Pisces
     13 Aries  14 Taurus ...  24 Pisces
-    25 Aries  26 Taurus ...  30 Virgo
+    25 Aries  26 Taurus ...  29 Leo
+
+The third pass is short because a sign has no 30th whole degree.
 
 So a planet at Libra 22 is read as Libra expressed through a Capricorn
 degree. The sign is the what, the degree sign is the how.
@@ -19,15 +21,53 @@ the last full degree before a sign change.
 
 from .astrology import SIGNS, longitude_to_sign_degree
 
-# Traditional rulers. Used deliberately in place of modern rulerships so the
-# degree ruler stays inside the same system as the profection and time lord
-# work elsewhere in the engine.
+# Traditional rulers. The engine default, so the degree ruler stays inside the
+# same system as the profection and time lord work elsewhere.
 TRADITIONAL_RULERS = {
     "Aries": "Mars",        "Taurus": "Venus",     "Gemini": "Mercury",
     "Cancer": "Moon",       "Leo": "Sun",          "Virgo": "Mercury",
     "Libra": "Venus",       "Scorpio": "Mars",     "Sagittarius": "Jupiter",
     "Capricorn": "Saturn",  "Aquarius": "Saturn",  "Pisces": "Jupiter",
 }
+
+# Modern rulers. The widely circulated degree theory tables use these three
+# outer planet rulerships, so a profile carries both and the caller picks.
+# Only Scorpio, Aquarius and Pisces differ.
+MODERN_RULERS = {
+    **TRADITIONAL_RULERS,
+    "Scorpio": "Pluto", "Aquarius": "Uranus", "Pisces": "Neptune",
+}
+
+RULER_SYSTEMS = {"traditional": TRADITIONAL_RULERS, "modern": MODERN_RULERS}
+
+# Accepted values for the `rulers` argument. "both" is not a table of its own.
+# It keeps the traditional ruler as the primary reading and asks for both
+# overlays to be spelled out wherever the two systems disagree, which is only
+# ever a Scorpio, Aquarius or Pisces degree: degrees 8, 11, 12, 20, 23 and 24.
+RULER_CHOICES = ("traditional", "modern", "both")
+
+
+def ruler_overlays(sign: str | None) -> list[dict]:
+    """
+    Both rulership readings for a sign, as a list. One entry when the two
+    systems agree, two when they diverge, traditional first. Returns an empty
+    list for None, which is the 0 degree case.
+    """
+    if sign is None:
+        return []
+    trad = TRADITIONAL_RULERS[sign]
+    modern = MODERN_RULERS[sign]
+    if trad == modern:
+        return [{"system": "both", "ruler": trad}]
+    return [{"system": "traditional", "ruler": trad},
+            {"system": "modern", "ruler": modern}]
+
+
+def rulers_diverge(sign: str | None) -> bool:
+    """True when traditional and modern rulership disagree for this sign."""
+    if sign is None:
+        return False
+    return TRADITIONAL_RULERS[sign] != MODERN_RULERS[sign]
 
 ELEMENTS = {
     "Aries": "Fire",   "Leo": "Fire",      "Sagittarius": "Fire",
@@ -90,8 +130,20 @@ def element_relationship(a: str, b: str) -> str:
     return "complementary" if frozenset({a, b}) in COMPLEMENTARY_ELEMENTS else "contrasting"
 
 
-def degree_profile(lon: float) -> dict:
-    """Full degree theory reading for one ecliptic longitude."""
+def degree_profile(lon: float, rulers: str = "traditional") -> dict:
+    """
+    Full degree theory reading for one ecliptic longitude.
+
+    rulers: which rulership set fills `degree_ruler` and `sign_ruler`,
+    "traditional" (default), "modern", or "both". Both are always reported in
+    `degree_ruler_traditional` and `degree_ruler_modern`, so switching the
+    system never loses the other reading. "both" keeps traditional as the
+    primary reading and marks the profile so a report renders the two
+    overlays side by side wherever they diverge.
+    """
+    if rulers not in RULER_CHOICES:
+        raise ValueError(f"rulers must be one of {sorted(RULER_CHOICES)}, got {rulers!r}")
+    table = RULER_SYSTEMS["modern" if rulers == "modern" else "traditional"]
     sign, deg = longitude_to_sign_degree(lon)
     n = int(deg)
     dsign = degree_sign(lon)
@@ -101,7 +153,12 @@ def degree_profile(lon: float) -> dict:
         "degree": n,
         "degree_exact": round(deg, 4),
         "degree_sign": dsign,
-        "degree_ruler": TRADITIONAL_RULERS[dsign] if dsign else None,
+        "degree_ruler": table[dsign] if dsign else None,
+        "degree_ruler_traditional": TRADITIONAL_RULERS[dsign] if dsign else None,
+        "degree_ruler_modern": MODERN_RULERS[dsign] if dsign else None,
+        "ruler_system": rulers,
+        "degree_ruler_overlays": ruler_overlays(dsign),
+        "degree_rulers_diverge": rulers_diverge(dsign),
         "degree_element": ELEMENTS[dsign] if dsign else None,
         "degree_modality": MODALITIES[dsign] if dsign else None,
         "pass": degree_pass(lon),
@@ -117,7 +174,11 @@ def degree_profile(lon: float) -> dict:
         "sign_modality": MODALITIES[sign],
         "element_relationship": element_relationship(ELEMENTS[sign], ELEMENTS[dsign]) if dsign else None,
         "modality_relationship": ("same" if MODALITIES[sign] == MODALITIES[dsign] else "different") if dsign else None,
-        "sign_ruler": TRADITIONAL_RULERS[sign],
+        "sign_ruler": table[sign],
+        "sign_ruler_traditional": TRADITIONAL_RULERS[sign],
+        "sign_ruler_modern": MODERN_RULERS[sign],
+        "sign_ruler_overlays": ruler_overlays(sign),
+        "sign_rulers_diverge": rulers_diverge(sign),
         "is_zero": n == 0,
         "is_anaretic": n == 29,
         "same_sign": dsign == sign,
@@ -133,6 +194,19 @@ def degree_profile(lon: float) -> dict:
         profile["notes"].append(
             "29 degrees, the anaretic degree. Last full degree of the sign, "
             "carrying urgency and the sense of a lesson being completed."
+        )
+    if rulers == "both" and profile["degree_rulers_diverge"]:
+        profile["notes"].append(
+            f"The {dsign} degree rules differently in the two systems. "
+            f"Traditionally it answers to {TRADITIONAL_RULERS[dsign]}, in the modern "
+            f"set to {MODERN_RULERS[dsign]}. Read both: the traditional ruler shows "
+            "how the degree behaves, the modern one shows what it is reaching for."
+        )
+    if rulers == "both" and profile["sign_rulers_diverge"]:
+        profile["notes"].append(
+            f"{sign} itself rules differently in the two systems, "
+            f"{TRADITIONAL_RULERS[sign]} traditionally and {MODERN_RULERS[sign]} in the "
+            "modern set, so the whole placement carries both overlays."
         )
     if profile["same_sign"]:
         profile["notes"].append(
@@ -164,27 +238,36 @@ def degree_profile(lon: float) -> dict:
     return profile
 
 
-def chart_degree_theory(chart, include_angles: bool = True) -> dict:
+def chart_degree_theory(chart, include_angles: bool = True,
+                        rulers: str = "traditional") -> dict:
     """
     Degree theory for every planet in a ChartData, plus the angles.
     Returns name -> profile.
     """
     out = {}
     for name, planet in chart.planets.items():
-        out[name] = degree_profile(planet.longitude)
+        out[name] = degree_profile(planet.longitude, rulers=rulers)
     if include_angles:
-        out["Ascendant"] = degree_profile(chart.ascendant)
-        out["Midheaven"] = degree_profile(chart.mc)
+        out["Ascendant"] = degree_profile(chart.ascendant, rulers=rulers)
+        out["Midheaven"] = degree_profile(chart.mc, rulers=rulers)
     return out
 
 
 def format_degree_line(name: str, profile: dict) -> str:
-    """One line summary, for reports and the calendar."""
+    """
+    One line summary, for reports and the calendar. When the profile was
+    built with rulers="both" and the two systems disagree, both are named.
+    """
     sign = profile["sign"]
     n = profile["degree"]
     dsign = profile["degree_sign"]
     if dsign is None:
         return f"{name}: {sign} {n}, no degree sign"
+    if profile.get("ruler_system") == "both" and profile.get("degree_rulers_diverge"):
+        trad = profile["degree_ruler_traditional"]
+        modern = profile["degree_ruler_modern"]
+        return (f"{name}: {sign} {n}, {dsign} degree, ruled by {trad} "
+                f"traditionally and {modern} in the modern set")
     return (
         f"{name}: {sign} {n}, {dsign} degree, ruled by {profile['degree_ruler']}"
     )
